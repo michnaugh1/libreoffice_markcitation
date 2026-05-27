@@ -40,8 +40,8 @@ def generate(doc, frame, toa_data, passim_threshold=None):
     if passim_threshold is None:
         passim_threshold = toa_data.get("passim_threshold", D.DEFAULT_PASSIM_THRESHOLD)
 
-    citations = toa_data["citations"]
-    if not citations:
+    citation_marks = toa_data["citation_marks"]
+    if not citation_marks:
         return False, "No citations are marked in this document."
 
     # Save insertion point before moving the view cursor around for page nums.
@@ -54,8 +54,11 @@ def generate(doc, frame, toa_data, passim_threshold=None):
     # Group by (category, short_form) so that the same citation cited on
     # multiple pages appears once in the table with all its page numbers.
     groups = {}
-    for cit_id, cit in citations.items():
-        page = DOC.get_bookmark_page(doc, D.bookmark_name(cit_id))
+    for mark_id, def_id in citation_marks.items():
+        cit = D.get_def(toa_data, def_id)
+        if cit is None:
+            continue
+        page = DOC.get_bookmark_page(doc, D.bookmark_name(mark_id))
         if page is None:
             continue
         key = (cit["category"], cit["short_form"])

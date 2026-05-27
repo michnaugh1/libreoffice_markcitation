@@ -9,7 +9,7 @@ horizontally, 1/8 avg char height vertically). Values below are tuned
 for a typical desktop font size.
 """
 import unohelper
-from com.sun.star.awt import XActionListener
+from com.sun.star.awt import XActionListener, XItemListener
 
 
 # ── Push button type constants ─────────────────────────────────────────────────
@@ -73,59 +73,160 @@ def _run(smgr, toolkit, dlg_model, parent_win):
 
 # ── Mark / Edit Citation dialog ────────────────────────────────────────────────
 
-def show_mark_dialog(ctx, frame, selected_text, categories, initial=None):
+class _BasedOnHandler(unohelper.Base, XItemListener):
+    """
+    Responds to selection changes in the "Based on:" picker of the
+    Mark Citation dialog.
+
+    Selecting an existing definition populates Long Form / Short Form /
+    Category (read-only).  Switching back to "-- New citation --" restores
+    editable fields pre-filled with the originally selected document text.
+    """
+
+    def __init__(self, dialog, defs_list, initial_text, categories):
+        """
+        defs_list:    list of (def_id, def_dict) sorted by short_form,
+                      corresponding to dropdown items at indices 1..N.
+        initial_text: the document text selected when Mark Citation was invoked.
+        categories:   full ordered category list (for lst_cat index lookup).
+        """
+        self.dialog = dialog
+        self.defs_list = defs_list
+        self.initial_text = initial_text
+        self.categories = categories
+        self._selected_def_id = None
+
+    # XItemListener
+    def itemStateChanged(self, event):
+        idx = self.dialog.getControl("lst_based").getSelectedItemPos()
+        if idx == 0:
+            self._selected_def_id = None
+            self._set_editable(True)
+            self.dialog.getControl("txt_long").setText(self.initial_text)
+            self.dialog.getControl("txt_short").setText(self.initial_text)
+            self.dialog.getControl("lst_cat").selectItemPos(0, True)
+        else:
+            def_id, defn = self.defs_list[idx - 1]
+            self._selected_def_id = def_id
+            self.dialog.getControl("txt_long").setText(defn["long_form"])
+            self.dialog.getControl("txt_short").setText(defn["short_form"])
+            cat = defn.get("category", self.categories[0])
+            cat_idx = self.categories.index(cat) if cat in self.categories else 0
+            self.dialog.getControl("lst_cat").selectItemPos(cat_idx, True)
+            self._set_editable(False)
+
+    def disposing(self, source):
+        pass
+
+    def _set_editable(self, editable):
+        self.dialog.getControl("txt_long").getModel().ReadOnly = not editable
+        self.dialog.getControl("txt_short").getModel().ReadOnly = not editable
+        self.dialog.getControl("lst_cat").getModel().Enabled = editable
+
+    @property
+    def selected_def_id(self):
+        return self._selected_def_id
+
+
+def show_mark_dialog(ctx, frame, selected_text, categories,
+                     initial=None, existing_defs=None):
     """
     Show the Mark Citation (or Edit Citation) dialog.
+
+    In Mark mode, when existing_defs is non-empty a "Based on:" picker
+    appears at the top.  Choosing an existing citation pre-fills Long Form,
+    Short Form, and Category (read-only), and the mark will reuse that
+    definition.  Choosing "-- New citation --" shows editable fields to
+    create a fresh definition.
 
     Args:
         ctx:           UNO component context
         frame:         active document frame (for parent window)
-        selected_text: the text the user has selected
+        selected_text: the text currently selected in the document
         categories:    list of category strings for the dropdown
         initial:       dict {long_form, short_form, category} for Edit mode,
                        or None for a fresh Mark
+        existing_defs: toa_data["citation_defs"] dict; omit or pass {} to
+                       suppress the picker (first citation, or Edit mode)
 
     Returns:
-        dict {long_form, short_form, category}  — if the user clicked OK
-        None                                    — if the user cancelled
+        {"def_id": X}                              — reuse existing definition
+        {"long_form": ..., "short_form": ...,
+         "category": ..., "def_id": None}          — create new definition
+        None                                       — user cancelled
     """
-    title = "Edit Citation" if initial else "Mark Citation"
-    smgr, toolkit, dlg = _make_dialog(ctx, title, width=260, height=104)
+    is_edit    = initial is not None
+    has_picker = bool(existing_defs) and not is_edit
 
-    # ── Preview of selected text (read-only) ──────────────────────────────
+    title  = "Edit Citation" if is_edit else "Mark Citation"
+    height = 120 if has_picker else 104
+
+    smgr, toolkit, dlg = _make_dialog(ctx, title, width=260, height=height)
+
+    # ── Preview ───────────────────────────────────────────────────────────
     preview = selected_text[:85] + ("…" if len(selected_text) > 85 else "")
     _label(dlg, "lbl_preview", 6, 6, 248, 10, f"Selected: {preview}")
 
+    y = 24   # top of the first input row
+
+    # ── "Based on" picker (Mark mode, prior citations exist) ──────────────
+    defs_list = []
+    if has_picker:
+        defs_list = sorted(
+            existing_defs.items(),
+            key=lambda kv: kv[1]["short_form"].lower()
+        )
+        picker_items = ["-- New citation --"] + [d["short_form"] for _, d in defs_list]
+        _label  (dlg, "lbl_based", 6, y,     64,  10, "Based on:")
+        _listbox(dlg, "lst_based", 72, y - 2, 182, 12, picker_items, selected_idx=0)
+        y += 18
+
     # ── Long Form ─────────────────────────────────────────────────────────
     long_val = initial["long_form"] if initial else selected_text
-    _label(dlg, "lbl_long", 6, 24, 64, 10, "Long Form:")
-    _edit (dlg, "txt_long", 72, 22, 182, 12, long_val)
+    _label(dlg, "lbl_long", 6, y,     64,  10, "Long Form:")
+    _edit (dlg, "txt_long", 72, y - 2, 182, 12, long_val)
+    y += 18
 
     # ── Short Form ────────────────────────────────────────────────────────
     short_val = initial["short_form"] if initial else selected_text
-    _label(dlg, "lbl_short", 6, 42, 64, 10, "Short Form:")
-    _edit (dlg, "txt_short", 72, 40, 182, 12, short_val)
+    _label(dlg, "lbl_short", 6, y,     64,  10, "Short Form:")
+    _edit (dlg, "txt_short", 72, y - 2, 182, 12, short_val)
+    y += 18
 
     # ── Category ──────────────────────────────────────────────────────────
     cat_val = initial.get("category", categories[0]) if initial else categories[0]
     sel_idx = categories.index(cat_val) if cat_val in categories else 0
-    _label  (dlg, "lbl_cat", 6, 60, 64, 10, "Category:")
-    _listbox(dlg, "lst_cat", 72, 58, 182, 12, categories, sel_idx)
+    _label  (dlg, "lbl_cat", 6, y,     64,  10, "Category:")
+    _listbox(dlg, "lst_cat", 72, y - 2, 182, 12, categories, sel_idx)
+    y += 22
 
     # ── Buttons ───────────────────────────────────────────────────────────
-    _button(dlg, "btn_ok",     150, 84, 50, 14, "OK",     _BTN_OK)
-    _button(dlg, "btn_cancel", 204, 84, 50, 14, "Cancel", _BTN_CANCEL)
+    _button(dlg, "btn_ok",     150, y, 50, 14, "OK",     _BTN_OK)
+    _button(dlg, "btn_cancel", 204, y, 50, 14, "Cancel", _BTN_CANCEL)
 
-    # ── Run ───────────────────────────────────────────────────────────────
+    # ── Build dialog, attach picker listener if needed, then run ──────────
     parent_win = frame.getContainerWindow()
-    result, dialog = _run(smgr, toolkit, dlg, parent_win)
+    dialog = smgr.createInstance("com.sun.star.awt.UnoControlDialog")
+    dialog.setModel(dlg)
+    dialog.createPeer(toolkit, parent_win)
+
+    handler = None
+    if has_picker:
+        handler = _BasedOnHandler(dialog, defs_list, selected_text, categories)
+        dialog.getControl("lst_based").addItemListener(handler)
+
+    result = dialog.execute()
 
     if result == 1:   # OK
-        data = {
-            "long_form":  dialog.getControl("txt_long").getText(),
-            "short_form": dialog.getControl("txt_short").getText(),
-            "category":   dialog.getControl("lst_cat").getSelectedItem(),
-        }
+        if handler is not None and handler.selected_def_id is not None:
+            data = {"def_id": handler.selected_def_id}
+        else:
+            data = {
+                "long_form":  dialog.getControl("txt_long").getText(),
+                "short_form": dialog.getControl("txt_short").getText(),
+                "category":   dialog.getControl("lst_cat").getSelectedItem(),
+                "def_id":     None,
+            }
         dialog.dispose()
         return data
 

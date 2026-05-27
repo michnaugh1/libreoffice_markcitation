@@ -5,7 +5,9 @@ A LibreOffice Writer extension for attorneys that replicates the Table of Author
 ## Features
 
 - **Mark citations** with long form, short form, and category metadata
+- **Re-mark the same citation quickly** — a "Based on:" picker lets you select any previously marked case; Long Form, Short Form, and Category fill in automatically so you just click OK
 - **Edit or remove** existing citation marks
+- **Edit once, update everywhere** — editing a citation's metadata updates every mark of that citation in one step
 - **Toggle highlight visibility** — light-blue highlights show marks during drafting; hide them before exporting to PDF
 - **Build Table of Authorities** — inserts a formatted table at the cursor with dot leaders and page numbers, grouped by category
 - **Passim** — citations appearing on more pages than a configurable threshold (default: 5) show *passim* instead of individual page numbers
@@ -41,7 +43,10 @@ A **TOA** menu will appear in the menu bar whenever a Writer document is open.
 
 1. Select the full citation text in your document.
 2. Choose **TOA → Mark Citation…**
-3. Fill in the Long Form, Short Form, and Category fields, then click **OK**.
+
+**First citation in the document:** Fill in the Long Form, Short Form, and Category fields, then click **OK**.
+
+**Subsequent citations:** A **Based on:** dropdown appears at the top of the dialog. If the case has been marked before, select it from the list — the fields fill in automatically and the mark reuses the same definition. Choose **-- New citation --** to enter a new case from scratch.
 
 The selected text receives a light-blue highlight indicating it is marked.
 
@@ -51,11 +56,15 @@ The selected text receives a light-blue highlight indicating it is marked.
 2. Choose **TOA → Edit Citation…**
 3. Update the fields and click **OK**.
 
+Because all marks of the same citation share one definition, editing it updates every occurrence in the document at once — you do not need to edit each mark individually.
+
 ### Remove a citation
 
 1. Place your cursor anywhere inside a marked citation.
 2. Choose **TOA → Remove Citation**.
 3. Confirm the removal. The underlying text is preserved; only the mark is removed.
+
+If the same citation is marked elsewhere in the document, a note tells you how many other marks remain.
 
 ### Build the Table of Authorities
 
@@ -86,7 +95,20 @@ This produces `toa.oxt` in the project root.
 
 ## Data storage
 
-Citation metadata (long form, short form, category, passim threshold) is stored as a JSON blob in the document's user-defined properties under the key `TOA_DATA`. It travels with the `.odt` file automatically — no sidecar files or external database required.
+Citation metadata is stored as a JSON blob in the document's user-defined properties under the key `TOA_DATA`. It travels with the `.odt` file automatically — no sidecar files or external database required.
+
+Documents created with version 1.0.0 are migrated automatically the first time they are opened with version 1.1.0 or later. No manual conversion is needed.
+
+## Changelog
+
+### 1.1.0
+- **Re-mark citations easily** — the Mark Citation dialog now shows a "Based on:" picker listing every citation already in the document. Selecting one fills in all fields instantly; the new mark shares the same definition so edits propagate everywhere.
+- **Edit once, update all** — editing a citation's long form, short form, or category now updates every mark of that citation in the document simultaneously.
+- **Remove citation feedback** — the Remove Citation confirmation now tells you how many other marks of the same citation will remain after removal.
+- **Automatic migration** — documents saved with v1.0.0 open and work normally; their data is silently upgraded to the new format on first save.
+
+### 1.0.0
+- Initial release: Mark Citation, Edit Citation, Remove Citation, Toggle Highlights, Build Table of Authorities, Manage Categories.
 
 ## License
 

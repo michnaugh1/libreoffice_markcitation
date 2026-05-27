@@ -1,5 +1,10 @@
 Mark citations and build a formatted Table of Authorities in LibreOffice Writer.
 
+When the same case appears multiple times in a brief, a "Based on:" picker
+in the Mark Citation dialog lets you select a previously marked citation —
+Long Form, Short Form, and Category fill in automatically with one click.
+Editing a citation updates every mark of that case in the document at once.
+
 Supports Cases, Constitutional Provisions, Statutes, Regulations, Rules,
 Other Authorities, and user-defined custom categories. Generates a
 traditionally formatted table with dot leaders and page numbers (or passim).

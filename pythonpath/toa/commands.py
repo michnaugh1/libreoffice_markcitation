@@ -20,10 +20,12 @@ def cmd_markcitation(ctx, frame):
 
     Flow:
       1. Validate that text is selected.
-      2. Show Mark Citation dialog.
+      2. Show Mark Citation dialog.  If prior citations exist in the document,
+         a "Based on:" picker lets the user reuse an existing definition
+         (same case cited again) rather than re-entering all metadata.
       3. Insert TOA_<uuid> bookmark over the selection.
       4. Apply 'TOA Citation Mark' character style (light-blue highlight).
-      5. Persist citation metadata to document properties.
+      5. Persist citation mark (and new definition, if any) to document properties.
     """
     from toa import data as D, document as DOC, dialogs as DLG
 
@@ -54,13 +56,16 @@ def cmd_markcitation(ctx, frame):
     toa_data = D.load(doc)
     categories = D.all_categories(toa_data)
 
-    result = DLG.show_mark_dialog(ctx, frame, selected_text, categories)
+    result = DLG.show_mark_dialog(
+        ctx, frame, selected_text, categories,
+        existing_defs=toa_data["citation_defs"],
+    )
     if result is None:
         return  # user cancelled
 
     # ── Insert bookmark + apply style ────────────────────────────────────
-    cit_id = D.new_id()
-    bm_name = D.bookmark_name(cit_id)
+    mark_id = D.new_id()
+    bm_name = D.bookmark_name(mark_id)
 
     try:
         DOC.insert_citation_bookmark(doc, range0, bm_name)
@@ -72,11 +77,19 @@ def cmd_markcitation(ctx, frame):
         return
 
     # ── Save metadata ────────────────────────────────────────────────────
-    toa_data["citations"][cit_id] = {
-        "long_form":  result["long_form"],
-        "short_form": result["short_form"],
-        "category":   result["category"],
-    }
+    if result["def_id"] is not None:
+        # Reuse an existing definition
+        D.add_mark(toa_data, mark_id, result["def_id"])
+    else:
+        # Create a new definition and link the mark to it
+        def_id = D.new_def(
+            toa_data,
+            result["long_form"],
+            result["short_form"],
+            result["category"],
+        )
+        D.add_mark(toa_data, mark_id, def_id)
+
     D.save(doc, toa_data)
 
 
@@ -116,10 +129,10 @@ def cmd_editcitation(ctx, frame):
 
     Flow:
       1. Find the TOA bookmark containing the view cursor.
-      2. Load its existing metadata.
+      2. Load its definition (shared by all marks of the same citation).
       3. Show the Mark Citation dialog pre-populated.
-      4. Write the updated metadata back to document properties.
-         (The bookmark itself stays — only the metadata changes.)
+      4. Write the updated definition back — every mark of the same citation
+         reflects the change automatically.
     """
     from toa import data as D, document as DOC, dialogs as DLG
 
@@ -131,20 +144,19 @@ def cmd_editcitation(ctx, frame):
                      "Place your cursor inside a marked citation, then choose Edit Citation.")
         return
 
-    cit_id = D.citation_id_from_bookmark(bm_name)
+    mark_id = D.citation_id_from_bookmark(bm_name)
     toa_data = D.load(doc)
 
-    if cit_id not in toa_data["citations"]:
+    def_id, existing = D.def_for_mark(toa_data, mark_id)
+    if existing is None:
         show_message(frame, "Edit Citation",
                      "This bookmark has no citation data.\n\n"
                      "It may be a leftover from a removed citation. "
                      "You can safely delete it via the Navigator.")
         return
 
-    existing = toa_data["citations"][cit_id]
     categories = D.all_categories(toa_data)
 
-    # Use the bookmarked text as the "selected text" preview in the dialog
     bm = doc.getBookmarks().getByName(bm_name)
     current_text = bm.getAnchor().getString()
 
@@ -152,7 +164,8 @@ def cmd_editcitation(ctx, frame):
     if result is None:
         return  # user cancelled
 
-    toa_data["citations"][cit_id] = {
+    # Update the definition in place — all marks sharing this def_id update too.
+    toa_data["citation_defs"][def_id] = {
         "long_form":  result["long_form"],
         "short_form": result["short_form"],
         "category":   result["category"],
@@ -165,7 +178,9 @@ def cmd_removecitation(ctx, frame):
     Remove the citation mark the cursor is currently inside.
 
     Clears the character style on the marked text, removes the bookmark,
-    and deletes the citation metadata. The underlying text is preserved.
+    and deletes the citation mark. If this is the last mark for its
+    definition, the definition is removed too. The underlying text is
+    preserved.
     """
     from toa import data as D, document as DOC
     from toa.ui import ask_yes_no
@@ -178,22 +193,34 @@ def cmd_removecitation(ctx, frame):
                      "Place your cursor inside a marked citation, then choose Remove Citation.")
         return
 
-    cit_id = D.citation_id_from_bookmark(bm_name)
+    mark_id = D.citation_id_from_bookmark(bm_name)
     toa_data = D.load(doc)
-    existing = toa_data["citations"].get(cit_id, {})
-    long_form = existing.get("long_form", "(no data)")
+
+    def_id, existing = D.def_for_mark(toa_data, mark_id)
+    long_form = existing.get("long_form", "(no data)") if existing else "(no data)"
+
+    other_count = sum(
+        1 for mid, did in toa_data["citation_marks"].items()
+        if did == def_id and mid != mark_id
+    ) if def_id else 0
+
+    note = ""
+    if other_count > 0:
+        s = "s" if other_count != 1 else ""
+        note = f"\n\n({other_count} other mark{s} of this citation will remain.)"
 
     confirmed = ask_yes_no(
         frame,
         "Remove Citation",
-        f"Remove the citation mark for:\n\n{long_form}\n\n"
-        f"The text will remain in the document; only the mark will be removed."
+        f"Remove the citation mark for:\n\n{long_form}"
+        f"\n\nThe text will remain in the document; only the mark will be removed."
+        f"{note}"
     )
     if not confirmed:
         return
 
     DOC.remove_citation_bookmark(doc, bm_name)
-    toa_data["citations"].pop(cit_id, None)
+    D.remove_mark(toa_data, mark_id)
     D.save(doc, toa_data)
 
 
@@ -204,7 +231,7 @@ def cmd_buildtable(ctx, frame):
     Scan all TOA bookmarks, collect page numbers, and insert a formatted
     Table of Authorities at the current cursor position.
 
-    Citations marked more than once (short form cited on multiple pages)
+    Citations marked more than once (same case cited on multiple pages)
     are deduplicated: all page numbers are collected and listed together.
     Citations appearing on more than N pages show "passim" instead (N is
     configurable in the build options dialog).
@@ -218,7 +245,7 @@ def cmd_buildtable(ctx, frame):
     doc = frame.getController().getModel()
     toa_data = D.load(doc)
 
-    if not toa_data["citations"]:
+    if not toa_data["citation_marks"]:
         show_message(frame, "Build Table of Authorities",
                      "No citations are marked in this document yet.\n\n"
                      "Use TOA → Mark Citation to mark citations first.")
@@ -281,5 +308,3 @@ def cmd_managecategories(ctx, frame):
 
     toa_data["custom_categories"] = result
     D.save(doc, toa_data)
-
-
