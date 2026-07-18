@@ -8,6 +8,10 @@ TOA_STYLE_NAME = "TOA Citation Mark"
 TOA_HIGHLIGHT_COLOR = 0xADD8E6   # CSS "lightblue" — light enough to read through
 TOA_NO_COLOR       = -1          # LibreOffice COL_TRANSPARENT as signed int32 — removes highlight
 
+# Setting CharStyleName to "" raises IllegalArgumentException — LibreOffice's
+# actual sentinel for "no character style" is this literal style name.
+NO_CHAR_STYLE = "No Character Style"
+
 
 # ── Character style ────────────────────────────────────────────────────────────
 
@@ -28,7 +32,11 @@ def ensure_style(doc):
         style = doc.createInstance("com.sun.star.style.CharacterStyle")
         styles.insertByName(TOA_STYLE_NAME, style)
         style = styles.getByName(TOA_STYLE_NAME)
-        style.CharHighlight = TOA_HIGHLIGHT_COLOR
+        if style.getPropertySetInfo().hasPropertyByName("CharHighlight"):
+            style.CharHighlight = TOA_HIGHLIGHT_COLOR
+        else:
+            style.CharBackColor = TOA_HIGHLIGHT_COLOR
+            style.CharBackTransparent = False
 
 
 def toggle_highlights(doc):
@@ -44,12 +52,21 @@ def toggle_highlights(doc):
     if not styles.hasByName(TOA_STYLE_NAME):
         return None
     style = styles.getByName(TOA_STYLE_NAME)
-    if style.CharHighlight in (TOA_NO_COLOR, -1):
-        style.CharHighlight = TOA_HIGHLIGHT_COLOR
-        return True
+    if style.getPropertySetInfo().hasPropertyByName("CharHighlight"):
+        if style.CharHighlight in (TOA_NO_COLOR, -1):
+            style.CharHighlight = TOA_HIGHLIGHT_COLOR
+            return True
+        else:
+            style.CharHighlight = TOA_NO_COLOR
+            return False
     else:
-        style.CharHighlight = TOA_NO_COLOR
-        return False
+        if style.CharBackTransparent:
+            style.CharBackColor = TOA_HIGHLIGHT_COLOR
+            style.CharBackTransparent = False
+            return True
+        else:
+            style.CharBackTransparent = True
+            return False
 
 
 # ── Bookmarks ──────────────────────────────────────────────────────────────────
@@ -61,7 +78,7 @@ def insert_citation_bookmark(doc, text_range, bm_name):
     text_range must be a single XTextRange (e.g. selection.getByIndex(0)).
     The bookmark absorbs the range so it tracks that exact span of text.
     """
-    text = doc.getText()
+    text = text_range.getText()
     cursor = text.createTextCursorByRange(text_range)
 
     # Apply character style before the bookmark is inserted so the styled
@@ -87,9 +104,9 @@ def remove_citation_bookmark(doc, bm_name):
     anchor = bookmark.getAnchor()
 
     # Clear the character style from the anchored text
-    text = doc.getText()
+    text = anchor.getText()
     cursor = text.createTextCursorByRange(anchor)
-    cursor.setPropertyValue("CharStyleName", "")
+    cursor.setPropertyValue("CharStyleName", NO_CHAR_STYLE)
 
     text.removeTextContent(bookmark)
     return True
@@ -114,7 +131,6 @@ def find_toa_bookmark_at_cursor(doc, frame, bookmark_prefix):
     """
     controller = frame.getController()
     view_cursor = controller.getViewCursor()
-    text = doc.getText()
     bookmarks = doc.getBookmarks()
 
     for i in range(bookmarks.getCount()):
@@ -123,6 +139,9 @@ def find_toa_bookmark_at_cursor(doc, frame, bookmark_prefix):
         if not name.startswith(bookmark_prefix):
             continue
         anchor = bm.getAnchor()
+        if anchor.getText() != view_cursor.getText():
+            continue
+        text = anchor.getText()
         try:
             starts = text.compareRegionStarts(anchor, view_cursor)
             ends   = text.compareRegionEnds(anchor, view_cursor)
@@ -179,3 +198,38 @@ def get_bookmark_page(doc, bm_name):
         view_cursor.gotoRange(saved, False)
 
     return page
+
+
+def get_bookmark_pages(doc, bm_names):
+    """
+    Return a dictionary mapping bookmark names to their page numbers.
+    Performs the query sequentially in a single pass to minimize cursor
+    restoration overhead.
+    """
+    bookmarks = doc.getBookmarks()
+    controller = doc.getCurrentController()
+    view_cursor = controller.getViewCursor()
+
+    saved = view_cursor.getStart()
+    results = {}
+    try:
+        for name in bm_names:
+            if not bookmarks.hasByName(name):
+                results[name] = None
+                continue
+
+            bookmark = bookmarks.getByName(name)
+            anchor = bookmark.getAnchor()
+
+            view_cursor.gotoRange(anchor.getStart(), False)
+            page = view_cursor.getPage()
+
+            if view_cursor.goRight(1, False):
+                page_after = view_cursor.getPage()
+                if page_after > page:
+                    page = page_after   # anchor start was on the boundary
+            results[name] = page
+    finally:
+        view_cursor.gotoRange(saved, False)
+
+    return results

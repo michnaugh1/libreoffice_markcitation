@@ -252,8 +252,17 @@ def cmd_buildtable(ctx, frame):
         return
 
     # ── Rebuild warning ───────────────────────────────────────────────────────
+    sections = doc.getTextSections()
     bookmarks = doc.getBookmarks()
-    if bookmarks.hasByName(T.TOA_TABLE_BOOKMARK):
+    if sections.hasByName(T.TOA_SECTION_NAME):
+        if not ask_yes_no(
+            frame,
+            "Update Table of Authorities",
+            "A Table of Authorities already exists in this document.\n\n"
+            "Do you want to update it in-place?"
+        ):
+            return
+    elif bookmarks.hasByName(T.TOA_TABLE_BOOKMARK):
         if not ask_yes_no(
             frame,
             "Table Already Exists",

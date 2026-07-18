@@ -158,6 +158,9 @@ def show_mark_dialog(ctx, frame, selected_text, categories,
     is_edit    = initial is not None
     has_picker = bool(existing_defs) and not is_edit
 
+    if not is_edit:
+        selected_text = " ".join(selected_text.split())
+
     title  = "Edit Citation" if is_edit else "Mark Citation"
     height = 120 if has_picker else 104
 
