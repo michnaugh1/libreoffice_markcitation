@@ -101,6 +101,12 @@ Documents created with version 1.0.0 are migrated automatically the first time t
 
 ## Changelog
 
+### 1.2.0
+- **Rebuild in place** — running Build Table of Authorities again now updates the existing table instead of inserting a duplicate. (A table built under 1.1.0 or earlier still gets one old-style "insert a second table" warning the first time it's rebuilt under 1.2.0.)
+- **Fixed Remove Citation** — Remove Citation no longer fails with an error dialog; it was crashing on every use in recent LibreOffice versions.
+- **Cleaner citation text** — selecting text that wraps across lines no longer carries stray line breaks into the Long Form / Short Form fields.
+- **Faster table generation** — page numbers for all citations are now looked up in a single pass, noticeably speeding up Build Table in longer documents.
+
 ### 1.1.0
 - **Re-mark citations easily** — the Mark Citation dialog now shows a "Based on:" picker listing every citation already in the document. Selecting one fills in all fields instantly; the new mark shares the same definition so edits propagate everywhere.
 - **Edit once, update all** — editing a citation's long form, short form, or category now updates every mark of that citation in the document simultaneously.
