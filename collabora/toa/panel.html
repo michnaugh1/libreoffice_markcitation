@@ -1,0 +1,38 @@
+<!doctype html>
+<html>
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Table of Authorities</title>
+<link rel="stylesheet" href="panel.css">
+<script src="../../cool.js"></script>
+</head>
+<body>
+<div id="actions">
+  <div class="row">
+    <button id="btn-mark" disabled>Mark Citation</button>
+    <button id="btn-build" disabled>Build TOA</button>
+  </div>
+  <div class="row">
+    <button id="btn-hl" disabled>Highlights</button>
+    <button id="btn-cats" disabled>Categories</button>
+  </div>
+  <div class="row">
+    <button id="btn-undo" disabled>Undo</button>
+  </div>
+</div>
+<div id="cursor-row" hidden>
+  <div id="cursor-label"></div>
+  <div class="row">
+    <button id="btn-edit" disabled>Edit</button>
+    <button id="btn-remove" disabled>Remove this mark</button>
+  </div>
+</div>
+<div id="status" role="status"></div>
+<button id="hint" type="button" hidden></button>
+<div id="attention" hidden></div>
+<input id="filter" type="search" placeholder="Filter citations" autocomplete="off" autocapitalize="off" spellcheck="false">
+<div id="list" role="list"></div>
+<script type="module" src="js/panel.js"></script>
+</body>
+</html>

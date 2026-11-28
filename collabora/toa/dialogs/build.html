@@ -1,0 +1,41 @@
+<!doctype html>
+<html>
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Build Table of Authorities</title>
+<script src="../../../cool.js"></script>
+<style>
+  * { box-sizing: border-box; }
+  body { margin: 0; padding: 14px; font: 15px/1.4 system-ui, sans-serif; color: #222; background: #fff; }
+  label { display: block; margin: 0 0 8px; }
+  input { width: 100px; min-height: 44px; padding: 0 10px; font-size: 16px; /* >=16px avoids iOS zoom */
+          border: 1px solid #b8b8b8; border-radius: 8px; background: #fff; color: #222; margin-bottom: 16px; }
+  .row { display: flex; gap: 10px; justify-content: flex-end; }
+  button { min-height: 44px; min-width: 96px; padding: 0 16px; font-size: 15px; border-radius: 8px;
+           border: 1px solid #b8b8b8; background: #f4f4f4; color: #222; touch-action: manipulation; }
+  button.ok { background: #1a5fb4; border-color: #1a5fb4; color: #fff; }
+  button:disabled { opacity: .45; }
+</style>
+</head>
+<body>
+<label for="n">Use “passim” when a citation appears on more than N pages</label>
+<input id="n" type="number" inputmode="numeric" min="1" max="99" step="1">
+<div class="row"><button id="cancel" type="button">Cancel</button><button id="ok" class="ok" type="button">OK</button></div>
+<script type="module">
+  import { takeDialogInput } from '../js/dialog-io.js';
+  import { parseThreshold } from '../js/panel-util.js';
+  const $ = (id) => document.getElementById(id);
+  const input = takeDialogInput();
+  $('n').value = String(parseThreshold(String(input.passimThreshold)) ?? 5);
+  const sync = () => { $('ok').disabled = parseThreshold($('n').value) === null; };
+  $('n').addEventListener('input', sync);
+  sync();
+  $('ok').onclick = () => {
+    const v = parseThreshold($('n').value);
+    if (v !== null) cool.dialog.close({ passimThreshold: v });
+  };
+  $('cancel').onclick = () => cool.dialog.cancel();
+</script>
+</body>
+</html>

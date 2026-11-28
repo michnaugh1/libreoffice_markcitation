@@ -1,0 +1,62 @@
+:root { color-scheme: light; }
+* { box-sizing: border-box; }
+html { background: #fff; }
+/* cool.js reports body.offsetHeight to size the iframe, so the body must be
+   content-sized with only #list capped at a fixed px height (not vh: vh would
+   track the iframe, which tracks the body). Padding not margin, since
+   offsetHeight excludes margins. */
+body { margin: 0; padding: 8px; font: 15px/1.35 system-ui, -apple-system, sans-serif;
+       color: #222; background: #fff; }
+.row { display: flex; gap: 6px; margin-bottom: 6px; }
+button { flex: 1; min-height: 44px; padding: 0 10px; font: inherit; color: #222;
+         background: #f2f2f2; border: 1px solid #b8b8b8; border-radius: 8px;
+         touch-action: manipulation; }
+button:disabled { color: #999; background: #f7f7f7; border-color: #ddd; }
+#cursor-row { padding: 6px 0; border-top: 1px solid #ddd; }
+#cursor-label { font-size: 13px; color: #444; margin-bottom: 6px; overflow-wrap: anywhere; }
+#attention { margin-bottom: 6px; background: #fff4d6; border: 1px solid #e0c060; border-radius: 8px; }
+#attention[hidden], #cursor-row[hidden] { display: none; }
+#filter { width: 100%; min-height: 44px; padding: 0 10px; font-size: 16px; /* >=16px avoids iOS zoom */
+          border: 1px solid #b8b8b8; border-radius: 8px; margin-bottom: 6px; background: #fff; color: #222; }
+#list { max-height: 360px; overflow-y: auto; overflow-x: hidden;
+        -webkit-overflow-scrolling: touch; overscroll-behavior: contain;
+        border: 1px solid #ddd; border-radius: 8px; }
+.empty { padding: 12px; color: #666; }
+.grp-head, .def-head, .mark { display: flex; align-items: center; width: 100%; min-height: 44px;
+        padding: 6px 10px; text-align: left; background: #fff; border: 0; border-radius: 0;
+        border-bottom: 1px solid #eee; overflow-wrap: anywhere; }
+.grp-head { font-weight: 600; background: #f6f6f6; }
+.def-head { padding-left: 22px; }
+.mark { padding-left: 38px; font-size: 14px; color: #333; }
+.mark:active, .def-head:active, .grp-head:active { background: #e6eefb; }
+.caret { width: 18px; flex: none; color: #666; }
+.label { flex: 1; min-width: 0; }
+.count { flex: none; margin-left: 8px; color: #666; }
+#status { margin-top: 6px; min-height: 20px; font-size: 13px; color: #444; overflow-wrap: anywhere; }
+#status.error { color: #b00020; }
+#dev { margin-top: 4px; font-size: 11px; }
+
+.def-row { display: flex; border-bottom: 1px solid #eee; }
+.def-row .def-head { flex: 1; min-width: 0; border-bottom: 0; }
+.def-edit { flex: none; width: 48px; min-height: 44px; padding: 0; border: 0; border-left: 1px solid #eee;
+            border-radius: 0; background: #fff; font-size: 18px; }
+.def-edit:active { background: #e6eefb; }
+
+.mark-row { display: flex; border-bottom: 1px solid #eee; }
+.mark-row .mark { flex: 1; min-width: 0; border-bottom: 0; }
+.mark-remove { flex: none; width: 48px; min-height: 44px; padding: 0; border: 0; border-left: 1px solid #eee;
+               border-radius: 0; background: #fff; font-size: 18px; }
+.mark-remove:active { background: #e6eefb; }
+#hint { width: 100%; margin-top: 6px; min-height: 44px; background: #fff4d6; border-color: #e0c060; text-align: left; padding: 6px 10px; }
+#hint[hidden] { display: none; }
+
+#attention { display: block; }
+#attention[hidden] { display: none; }
+.att-head { display: flex; align-items: center; width: 100%; min-height: 44px; padding: 6px 8px; text-align: left;
+            background: #fff4d6; border: 0; border-radius: 8px; }
+.att-item { padding: 6px 8px; border-top: 1px solid #e0c060; }
+.att-title { font-size: 12px; color: #6b5300; }
+.att-text { font-size: 14px; overflow-wrap: anywhere; margin: 2px 0 6px; }
+.att-fixes { display: flex; gap: 8px; flex-wrap: wrap; }
+.att-fix { min-height: 44px; min-width: 88px; padding: 0 12px; }
+.att-fix.danger { color: #b00020; }

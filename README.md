@@ -82,6 +82,43 @@ Choose **TOA → Toggle Citation Highlights** to show or hide the light-blue mar
 
 Choose **TOA → Manage Categories…** to add, remove, or reorder custom categories. Custom categories are saved in the document and appear after the six standard ones in the TOA.
 
+## Collabora Online / iPad
+
+### What it is
+
+A sidebar panel for Collabora Online (as used in Nextcloud), so you can mark citations and build a Table of Authorities from an iPad or any browser. It offers all six commands (Mark, Edit, Remove, Manage categories, Build table, Toggle highlights), plus Undo and a "Needs attention" list. Documents are fully interoperable with the desktop extension: citation data (`TOA_DATA`), `TOA_<id>` bookmarks, and the highlight style use the same format, so you can mark on the iPad and build on the desktop, or the reverse.
+
+Everything runs on your own server. The panel makes no external requests; document content never leaves the Collabora/Nextcloud machine.
+
+### Requirements
+
+- Collabora Online (CODE) 26.04 or later with experimental features enabled. The extension framework is experimental, and its API may change in later Collabora releases.
+- The document must be opened editable (extensions are not loaded for read-only documents or ones with copy/export/print disabled).
+
+### Install / deploy
+
+1. Mount the extension into the Collabora container (docker-compose):
+   - `./collabora/extensions/toa` to `/usr/share/coolwsd/browser/dist/extensions/toa:ro`
+   - `./collabora/extensions/index.json` to `/usr/share/coolwsd/browser/dist/extensions/index.json:ro`, containing `["toa"]`
+2. From the repo, run `collabora/deploy.sh`. It runs the tests, rsyncs the files to the server, restarts the Collabora container, waits for it to be healthy, and verifies over HTTPS. Put your server details in `collabora/deploy.env` (copy `collabora/deploy.env.example`; the file is git-ignored so private host names stay out of the repository).
+3. A deploy restarts Collabora (about 30 seconds); open documents reconnect afterwards.
+
+Layout and why: Collabora serves extension files with a 128-day cache, so deploys never overwrite files in place. Each deploy publishes the real files into `extensions/toa/v<version>/` behind a permanent loader (`index.html`) that reads `version.json` / `ver.js` and loads the matching versioned panel (`panel.html`). The three newest versions are kept. `dev.html` (developer checks) stays in the repo but is never published.
+
+### Opening the panel
+
+Open a document in Nextcloud, then choose **Extensions menu > Table of Authorities**.
+
+### Differences from desktop and known limitations
+
+- The toolbar Undo cannot undo TOA actions. Use the panel's Undo, which is session-only: its history is cleared when the panel or the document is closed.
+- Copy/paste in Collabora keeps the highlight but drops the citation bookmark. Such text appears under Needs attention, where you can Link it to a citation or Unmark it.
+- Saving as `.docx` from desktop LibreOffice clears the highlight style. The panel notices and offers "Tap to restore".
+- Page numbers follow the pagination of the editor that builds the table. Build the final TOA in the editor that produces the final PDF.
+- There is no in-place table rebuild: building a second table warns you instead of replacing the first.
+- A "legacy UNO API" banner may appear once when the panel first loads. It is harmless.
+- Only body text is scanned for highlighted-but-unmarked text; tables, headers, footers, and footnotes are not.
+
 ## Building from source
 
 ```bash
@@ -100,6 +137,11 @@ Citation metadata is stored as a JSON blob in the document's user-defined proper
 Documents created with version 1.0.0 are migrated automatically the first time they are opened with version 1.1.0 or later. No manual conversion is needed.
 
 ## Changelog
+
+### 1.3.0
+- **New: Collabora Online / iPad version** — mark citations and build the Table of Authorities in Nextcloud with Collabora Online, including on an iPad. A sidebar panel offers all the desktop commands plus a panel Undo and a "Needs attention" list that flags and repairs citation marks that have drifted out of sync (including citations pasted in Collabora, which keep their highlight but lose their mark). Documents work in both editors. See [Collabora Online / iPad](#collabora-online--ipad) for setup and known limitations.
+- **Fixed Manage Categories** — the dialog no longer fails with `AttributeError: ActionCommand` when opened.
+- Known gap: tables built on the iPad use the pre-1.2.0 table marker, so the desktop's in-place rebuild doesn't recognise them yet (it warns and inserts a new table); tables built on the desktop are likewise not rebuilt in place from the iPad.
 
 ### 1.2.0
 - **Rebuild in place** — running Build Table of Authorities again now updates the existing table instead of inserting a duplicate. (A table built under 1.1.0 or earlier still gets one old-style "insert a second table" warning the first time it's rebuilt under 1.2.0.)

@@ -1,0 +1,94 @@
+<!doctype html>
+<html>
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Manage Categories</title>
+<script src="../../../cool.js"></script>
+<style>
+  * { box-sizing: border-box; }
+  body { margin: 0; padding: 12px; font: 15px/1.35 system-ui, sans-serif; color: #222; background: #fff; }
+  h4 { margin: 8px 0 4px; font-size: 14px; }
+  ul { list-style: none; margin: 0 0 8px; padding: 0; }
+  #defaults li { padding: 4px 8px; color: #666; }
+  #custom { max-height: 170px; overflow-y: auto; border: 1px solid #ddd; border-radius: 8px; }
+  #custom li { display: flex; align-items: center; gap: 4px; border-bottom: 1px solid #eee; padding: 2px 4px; }
+  #custom li.sel { background: #e6eefb; }
+  #custom .name { flex: 1; min-width: 0; text-align: left; border: 0; background: transparent; overflow-wrap: anywhere; }
+  .note { font-size: 12px; color: #8a6d00; }
+  #empty { padding: 10px; color: #666; }
+  .add { display: flex; gap: 8px; margin: 8px 0; }
+  input[type=text] { flex: 1; min-width: 0; min-height: 44px; padding: 0 10px; font-size: 16px;
+          border: 1px solid #b8b8b8; border-radius: 8px; background: #fff; color: #222; }
+  .tools { display: flex; gap: 8px; flex-wrap: wrap; }
+  .row { display: flex; gap: 10px; justify-content: flex-end; margin-top: 12px; }
+  button { min-height: 44px; min-width: 64px; padding: 0 12px; font-size: 15px; border-radius: 8px;
+           border: 1px solid #b8b8b8; background: #f4f4f4; color: #222; touch-action: manipulation; }
+  button.ok { background: #1a5fb4; border-color: #1a5fb4; color: #fff; }
+  button:disabled { opacity: .45; }
+  #err { min-height: 18px; font-size: 13px; color: #b00020; }
+</style>
+</head>
+<body>
+<h4>Built-in categories</h4>
+<ul id="defaults"></ul>
+<h4>Custom categories</h4>
+<ul id="custom"></ul>
+<div class="tools">
+  <button id="up" type="button">Move up</button>
+  <button id="down" type="button">Move down</button>
+  <button id="remove" type="button">Remove</button>
+</div>
+<div class="add"><input id="name" type="text" placeholder="New category" autocomplete="off" autocapitalize="off" spellcheck="false"><button id="add" type="button">Add</button></div>
+<div id="err"></div>
+<div class="row"><button id="cancel" type="button">Cancel</button><button id="ok" class="ok" type="button">OK</button></div>
+<script type="module">
+  import { takeDialogInput } from '../js/dialog-io.js';
+  import { addCategory, removeCategory, moveCategory, usageNote } from '../js/categories.js';
+  const $ = (id) => document.getElementById(id);
+  const input = takeDialogInput();
+  const defaults = Array.isArray(input.defaults) ? input.defaults : [];
+  const usage = input.usage || {};
+  let custom = Array.isArray(input.custom) ? [...input.custom] : [];
+  let sel = -1;
+  for (const d of defaults) { const li = document.createElement('li'); li.textContent = d; $('defaults').append(li); }
+  function draw() {
+    const ul = $('custom');
+    ul.replaceChildren();
+    if (custom.length === 0) { const e = document.createElement('li'); e.id = 'empty'; e.textContent = 'None yet.'; ul.append(e); }
+    custom.forEach((c, i) => {
+      const li = document.createElement('li');
+      if (i === sel) li.className = 'sel';
+      const b = document.createElement('button');
+      b.type = 'button'; b.className = 'name'; b.textContent = c;
+      b.onclick = () => { sel = i; draw(); };
+      li.append(b);
+      const n = usageNote(usage[c] || 0);
+      if (n) { const s = document.createElement('span'); s.className = 'note'; s.textContent = n; li.append(s); }
+      ul.append(li);
+    });
+    const has = sel >= 0 && sel < custom.length;
+    $('up').disabled = !has || sel === 0;
+    $('down').disabled = !has || sel === custom.length - 1;
+    $('remove').disabled = !has;
+  }
+  $('add').onclick = () => {
+    const r = addCategory(defaults, custom, $('name').value);
+    $('err').textContent = r.error || '';
+    if (!r.ok) return;
+    custom = r.custom; sel = custom.length - 1; $('name').value = ''; draw();
+  };
+  $('name').addEventListener('keydown', (e) => { if (e.key === 'Enter') $('add').onclick(); });
+  $('up').onclick = () => { custom = moveCategory(custom, sel, -1); sel -= 1; draw(); };
+  $('down').onclick = () => { custom = moveCategory(custom, sel, 1); sel += 1; draw(); };
+  $('remove').onclick = () => {
+    const n = usage[custom[sel]] || 0;
+    custom = removeCategory(custom, sel); sel = -1; draw();
+    $('err').textContent = n ? `Removed. ${n} citation${n === 1 ? '' : 's'} keep this category (listed last in the table).` : '';
+  };
+  $('ok').onclick = () => cool.dialog.close(custom);
+  $('cancel').onclick = () => cool.dialog.cancel();
+  draw();
+</script>
+</body>
+</html>

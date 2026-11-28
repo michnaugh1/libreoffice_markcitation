@@ -1,0 +1,96 @@
+<!doctype html>
+<html>
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Mark Citation</title>
+<script src="../../../cool.js"></script>
+<style>
+  * { box-sizing: border-box; }
+  body { margin: 0; padding: 12px; font: 15px/1.35 system-ui, sans-serif; color: #222; background: #fff; }
+  #preview { margin: 0 0 8px; font-size: 13px; color: #444; max-height: 3.9em; overflow: hidden; overflow-wrap: anywhere; }
+  #linking { margin: 0 0 8px; font-size: 17px; font-weight: 700; overflow-wrap: anywhere; max-height: 5em; overflow: hidden; }
+  #suggest { margin: -2px 0 8px; font-size: 13px; color: #1a5fb4; }
+  [hidden] { display: none; }
+  .f { display: grid; grid-template-columns: 84px 1fr; align-items: center; gap: 8px; margin-bottom: 8px; }
+  .f[hidden] { display: none; }
+  .f label { font-size: 14px; }
+  input[type=text], select { width: 100%; min-height: 44px; padding: 0 10px; font-size: 16px; /* >=16px avoids iOS zoom */
+          border: 1px solid #b8b8b8; border-radius: 8px; background: #fff; color: #222; }
+  input:disabled, select:disabled { background: #f0f0f0; color: #777; }
+  .row { display: flex; gap: 10px; justify-content: flex-end; margin-top: 12px; }
+  button { min-height: 44px; min-width: 96px; padding: 0 16px; font-size: 15px; border-radius: 8px;
+           border: 1px solid #b8b8b8; background: #f4f4f4; color: #222; touch-action: manipulation; }
+  button.ok { background: #1a5fb4; border-color: #1a5fb4; color: #fff; }
+  button:disabled { opacity: .45; }
+</style>
+</head>
+<body>
+<p id="linking" hidden></p>
+<p id="preview"></p>
+<div class="f" id="f-based" hidden><label for="based">Based on</label><select id="based"></select></div>
+<p id="suggest" hidden></p>
+<div class="f"><label for="long">Long form</label><input id="long" type="text" autocomplete="off" autocapitalize="off" spellcheck="false"></div>
+<div class="f"><label for="short">Short form</label><input id="short" type="text" autocomplete="off" autocapitalize="off" spellcheck="false"></div>
+<div class="f"><label for="cat">Category</label><select id="cat"></select></div>
+<div class="row"><button id="cancel" type="button">Cancel</button><button id="ok" class="ok" type="button">OK</button></div>
+<script type="module">
+  import { takeDialogInput } from '../js/dialog-io.js';
+  import { sortDefs, previewText, canOk, buildResult, fieldsFor, linkingLine, suggestionLine } from '../js/mark-dialog.js';
+  const $ = (id) => document.getElementById(id);
+  const input = takeDialogInput();
+  const isEdit = input.mode === 'edit';
+  const selectedText = String(input.selectedText ?? '');
+  const categories = Array.isArray(input.categories) && input.categories.length ? input.categories : ['Cases'];
+  const defs = isEdit ? [] : sortDefs(input.defs);
+  document.title = isEdit ? 'Edit Citation' : 'Mark Citation';
+  $('preview').textContent = isEdit ? `Editing: ${input.initial ? input.initial.short_form : ''}` : previewText(selectedText);
+
+  if (input.purpose === 'link') {
+    $('linking').hidden = false;
+    $('linking').textContent = linkingLine(input.linkText ?? selectedText);
+    $('preview').hidden = true;
+  }
+  function addOption(sel, value, label) {
+    const o = document.createElement('option');
+    o.value = value; o.textContent = label; sel.append(o);
+  }
+  for (const c of categories) addOption($('cat'), c, c);
+  if (isEdit && input.initial && !categories.includes(input.initial.category)) {
+    addOption($('cat'), input.initial.category, input.initial.category);
+  }
+  if (defs.length) {
+    $('f-based').hidden = false;
+    addOption($('based'), '', '— New citation —');
+    defs.forEach((d, i) => addOption($('based'), String(i), d.short_form));
+  }
+
+  function fill(def) {
+    const v = fieldsFor({ selectedText, categories, def, initial: input.initial });
+    $('long').value = v.long_form; $('short').value = v.short_form; $('cat').value = v.category;
+  }
+  const currentDef = () => { const v = $('based').value; return v === '' ? null : defs[Number(v)]; };
+  const state = () => ({ defId: currentDef() ? currentDef().defId : null,
+    long_form: $('long').value, short_form: $('short').value, category: $('cat').value });
+  function sync() {
+    const locked = currentDef() !== null;
+    for (const id of ['long', 'short', 'cat']) $(id).disabled = locked;
+    $('ok').disabled = !canOk(state());
+  }
+  $('based').onchange = () => { fill(currentDef()); sync(); if (!currentDef()) $('suggest').hidden = true; };
+  $('long').oninput = $('short').oninput = sync;
+  fill(null);
+  if (input.preselectDefId) {
+    const i = defs.findIndex((d) => d.defId === input.preselectDefId);
+    if (i >= 0) {
+      $('based').value = String(i); fill(defs[i]);
+      $('suggest').hidden = false;
+      $('suggest').textContent = suggestionLine(defs[i].short_form);
+    }
+  }
+  sync();
+  $('ok').onclick = () => { if (canOk(state())) cool.dialog.close(buildResult(state())); };
+  $('cancel').onclick = () => cool.dialog.cancel();
+</script>
+</body>
+</html>

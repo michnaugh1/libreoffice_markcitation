@@ -1,0 +1,91 @@
+<!doctype html>
+<html>
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Table of Authorities</title>
+<!-- PERMANENT LOADER: never edit. Collabora serves extension files with a year-long cache, so this
+     page only fetches version.json (no-store; falls back to ver.js, retries 3x) and redirects into the versioned folder v<ver>/. -->
+<style>
+  body { font: 15px system-ui, sans-serif; margin: 12px; }
+  button { min-height: 44px; padding: 0 16px; font-size: 16px; }
+</style>
+</head>
+<body>
+<div id="msg">Loading…</div>
+<button id="retry" type="button" hidden>Retry</button>
+<script>
+(function () {
+  var msg = document.getElementById('msg');
+  var retry = document.getElementById('retry');
+  var OK = /^[A-Za-z0-9._-]+$/;
+  var BACKOFF = [300, 800, 1500];
+  var TIMEOUT = 6000;   // per fetch / per ver.js attempt
+  var WATCHDOG = 20000; // overall: show error + Retry if nothing has happened
+  var run = 0;
+  var watchdog = null;
+  function valid(v) { v = String(v || ''); if (!OK.test(v)) throw new Error('bad version'); return v; }
+  function fail() {
+    msg.textContent = 'Could not load the TOA panel (version check failed).';
+    retry.hidden = false;
+  }
+  function viaFetch() {
+    var ctl = typeof AbortController === 'function' ? new AbortController() : null;
+    var timer = setTimeout(function () { if (ctl) ctl.abort(); }, TIMEOUT);
+    var opts = { cache: 'no-store' };
+    if (ctl) opts.signal = ctl.signal;
+    var p = fetch('version.json?t=' + Date.now(), opts)
+      .then(function (r) { if (!r.ok) throw new Error('HTTP ' + r.status); return r.json(); })
+      .then(function (j) { return valid(j && j.v); });
+    // Without AbortController (very old browsers) still bound the wait.
+    var cap = new Promise(function (res, rej) { setTimeout(function () { rej(new Error('timeout')); }, TIMEOUT + 500); });
+    return Promise.race([p, cap]).then(
+      function (v) { clearTimeout(timer); return v; },
+      function (e) { clearTimeout(timer); throw e; });
+  }
+  // Fallback: ver.js sets window.TOA_VERSION (works even when version.json is cut off).
+  function viaScript() {
+    return new Promise(function (res, rej) {
+      var sc = document.createElement('script');
+      var done = false;
+      function end(ok, v) {
+        if (done) return;
+        done = true; clearTimeout(t); sc.onload = sc.onerror = null;
+        if (sc.parentNode) sc.parentNode.removeChild(sc);
+        if (ok) res(v); else rej(new Error('ver.js failed'));
+      }
+      var t = setTimeout(function () { end(false); }, TIMEOUT);
+      sc.onload = function () { try { end(true, valid(window.TOA_VERSION)); } catch (e) { end(false); } };
+      sc.onerror = function () { end(false); };
+      sc.src = 'ver.js?t=' + Date.now();
+      document.head.appendChild(sc);
+    });
+  }
+  function attempt(n) {
+    return viaFetch().catch(function () { return viaScript(); }).catch(function (e) {
+      if (n >= BACKOFF.length) throw e;
+      return new Promise(function (r) { setTimeout(r, BACKOFF[n]); }).then(function () { return attempt(n + 1); });
+    });
+  }
+  function go() {
+    var mine = ++run;
+    clearTimeout(watchdog);
+    retry.hidden = true;
+    msg.textContent = 'Loading…';
+    watchdog = setTimeout(function () { if (mine === run) fail(); }, WATCHDOG);
+    attempt(0).then(function (v) {
+      if (mine !== run) return;
+      clearTimeout(watchdog);
+      location.replace('v' + v + '/panel.html' + location.search + location.hash);
+    }).catch(function () {
+      if (mine !== run) return;
+      clearTimeout(watchdog);
+      fail();
+    });
+  }
+  retry.onclick = go;
+  go();
+})();
+</script>
+</body>
+</html>

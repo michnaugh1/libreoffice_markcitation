@@ -1,0 +1,217 @@
+<!doctype html>
+<html>
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>TOA Developer Checks</title>
+<style>
+  body { font: 14px system-ui, sans-serif; margin: 8px; }
+  button { display: block; width: 100%; margin: 5px 0; padding: 9px; font-size: 15px; }
+  input { width: 100%; box-sizing: border-box; padding: 6px; margin: 3px 0; font-size: 14px; }
+  pre { white-space: pre-wrap; background: #f4f4f4; padding: 6px; font-size: 12px; user-select: text; }
+  .row { display: flex; gap: 6px; }
+</style>
+<!-- dev.html is NOT deployed (deploy.sh excludes it). cool.js lives two levels above the versioned
+     dir (same as panel.html), so this page only works when copied next to panel.html inside a
+     deployed extensions/toa/v<ver>/ directory; it has no cool.js when opened from the repo layout. -->
+<script src="../../cool.js"></script>
+</head>
+<body>
+<h3>TOA developer checks</h3>
+<p><a href="panel.html">Back</a></p>
+<label>Bookmark name <input id="name" value="TOA_aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa1"></label>
+<label>New name (rename) <input id="newname" value="TOA_aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa2"></label>
+<button id="b1">readState (no pages)</button>
+<button id="b2">readState (with pages)</button>
+<button id="b3">markSelection(name)</button>
+<button id="b4">writeData (test JSON)</button>
+<button id="b5">removeMarkBookmark(name)</button>
+<button id="b6">renameBookmark(name, new name)</button>
+<button id="b7">setHighlight(false)</button>
+<button id="b8">setHighlight(true)</button>
+<button id="b9">jumpToMark(name)</button>
+<button id="b10">insertTable (3 sample paragraphs)</button>
+<button id="seed">Seed 24 test citations (REPLACES TOA_DATA — test docs only)</button>
+<button id="sel">Selection listener test (20 s)</button>
+<button id="lb">Listener test B (modified + selection, 20 s)</button>
+<button id="lc">Listener test C (selection first, then modified, 20 s)</button>
+<button id="undoprobe">Undo stack probe</button>
+<button id="undoonce">API undo once</button>
+<div class="row"><button id="copy">Copy log</button><button id="clear">Clear log</button></div>
+<pre id="out">Log appears here.</pre>
+<script type="module">
+  import * as ops from './js/uno-ops.js';
+  import { newId, emptyData, newDef, addMark, serializeToaData, bookmarkName } from './js/model.js';
+  const out = document.getElementById('out');
+  const log = [];
+  const say = (s) => { log.push(s); out.textContent = log.slice(-80).join('\n'); };
+  const fmt = (v) => { const s = JSON.stringify(v); return s === undefined ? 'undefined (returned nothing)' : s; };
+  const run = (label, fn) => {
+    say('> ' + label + ' ...');
+    const timeout = new Promise((_, rej) => setTimeout(() => rej(new Error('TIMED OUT')), 20000));
+    return Promise.race([Promise.resolve().then(fn), timeout]).then(
+      (v) => say('  ' + label + ' OK: ' + fmt(v)),
+      (e) => say('  ' + label + ' FAILED: ' + ((e && (e.stack || e.message)) || e)));
+  };
+  const $ = (id) => document.getElementById(id);
+  const nm = () => $('name').value.trim();
+  const autofill = (st) => {
+    const first = st && st.bookmarks && st.bookmarks[0] && st.bookmarks[0].name;
+    if (first) { $('name').value = first; $('newname').value = first + '_x'; }
+    return st;
+  };
+  $('b1').onclick = () => run('readState', () => ops.readState({ withPages: false }).then(autofill));
+  $('b2').onclick = () => run('readState+pages', () => ops.readState({ withPages: true }).then(autofill));
+  $('b3').onclick = () => run('markSelection', () => ops.markSelection(nm()));
+  $('b4').onclick = () => run('writeData', () => ops.writeData(JSON.stringify({ version: 2, devProbe: Date.now() })));
+  $('b5').onclick = () => run('removeMarkBookmark', () => ops.removeMarkBookmark(nm()).then((r) => (r ? 'removed (style cleared + bookmark removed)' : 'not removed: bookmark not found'), (e) => { throw new Error('step failed -> ' + ((e && e.message) || e)); }));
+  $('b6').onclick = () => run('renameBookmark', () => ops.renameBookmark(nm(), $('newname').value.trim()));
+  $('b7').onclick = () => run('setHighlight(false)', () => ops.setHighlight(false));
+  $('b8').onclick = () => run('setHighlight(true)', () => ops.setHighlight(true));
+  $('b9').onclick = () => run('jumpToMark ' + JSON.stringify(nm()), () => ops.jumpToMark(nm()));
+  $('b10').onclick = () => run('insertTable', () => ops.insertTable([
+    { kind: 'title', text: 'TABLE OF AUTHORITIES' },
+    { kind: 'blank', text: '' },
+    { kind: 'heading', text: 'Cases' },
+    { kind: 'entry', text: 'Brown v. Board of Education, 347 U.S. 483 (1954)\t3, 7' },
+  ]));
+
+  // Self-contained: runs in the JS-UNO context via cool.callRemote.
+  function remoteSeed(C, bookmarkNames) {
+    const desktop = uno.idl.com.sun.star.frame.Desktop.create(uno.componentContext);
+    const model = desktop.getCurrentFrame().getController().getModel();
+    const text = model.getText();
+    const um = model.getUndoManager();
+    let inCtx = false;
+    try { um.enterUndoContext('Seed test citations'); inCtx = true; } catch (e) { /* unsupported */ }
+    let done = 0;
+    try {
+      const styles = model.getStyleFamilies().getByName('CharacterStyles');
+      if (!styles.hasByName(C.STYLE)) {
+        styles.insertByName(C.STYLE, model.createInstance('com.sun.star.style.CharacterStyle'));
+        styles.getByName(C.STYLE).setPropertyValue('CharHighlight', C.HL_ON);
+      }
+      const en = text.createEnumeration();
+      while (en.hasMoreElements() && done < bookmarkNames.length) {
+        const para = en.nextElement();
+        if (!para.supportsService('com.sun.star.text.Paragraph')) continue;
+        const str = String(para.getString());
+        const re = /[A-Za-z]{6,}/g;
+        let m;
+        while ((m = re.exec(str)) !== null && done < bookmarkNames.length) {
+          const cur = text.createTextCursorByRange(para.getStart());
+          cur.goRight(m.index, false);
+          cur.goRight(m[0].length, true);
+          if (String(cur.getString()) !== m[0]) continue;
+          cur.setPropertyValue('CharStyleName', C.STYLE);
+          const bm = model.createInstance('com.sun.star.text.Bookmark');
+          bm.setName(bookmarkNames[done]);
+          text.insertTextContent(cur, bm, true);
+          done++;
+        }
+      }
+    } finally {
+      if (inCtx) um.leaveUndoContext();
+    }
+    return done;
+  }
+  $('seed').onclick = async () => {
+    const btn = $('seed');
+    if (!btn.dataset.armed) { // refuse unless the document has no TOA_DATA yet
+      let raw;
+      try { raw = (await ops.readState({ withPages: false })).toaDataRaw; } catch (e) {
+        say('Seed refused: could not read TOA_DATA (' + ((e && e.message) || e) + ')'); return;
+      }
+      if (raw !== null && raw !== undefined && String(raw).trim() !== '') {
+        say('Seed refused: this document already has TOA_DATA (' + String(raw).length + ' chars). Seeding would replace it; use a blank test document.');
+        return;
+      }
+    }
+    if (!btn.dataset.armed) { // two-tap confirm: dialogs like confirm() are blocked in the sandboxed iframe
+      const label = btn.textContent;
+      btn.dataset.armed = '1';
+      btn.textContent = 'Tap again to REPLACE TOA_DATA';
+      setTimeout(() => { delete btn.dataset.armed; btn.textContent = label; }, 5000);
+      return;
+    }
+    delete btn.dataset.armed;
+    btn.textContent = 'Seed 24 test citations (REPLACES TOA_DATA \u2014 test docs only)';
+    run('seed 24 citations', async () => {
+      const data = emptyData();
+      data.custom_categories = ['Treatises'];
+      const specs = [];
+      for (let i = 1; i <= 8; i++) specs.push(['Test Case ' + i, 'Cases']);
+      for (let i = 1; i <= 3; i++) specs.push(['Test Stat ' + i, 'Statutes']);
+      specs.push(['Test Treatise', 'Treatises']);
+      const plan = []; // [markId, defId]
+      for (const [short_form, category] of specs) {
+        const defId = newDef(data, { long_form: short_form + ', 123 Mich 456 (2020)', short_form, category });
+        for (let k = 0; k < 2; k++) plan.push([newId(), defId]);
+      }
+      const marked = await cool.callRemote(remoteSeed, ops.C, plan.map(([id]) => bookmarkName(id)));
+      for (const [id, defId] of plan.slice(0, marked)) addMark(data, id, defId);
+      const used = new Set(Object.values(data.citation_marks));
+      for (const d of Object.keys(data.citation_defs)) if (!used.has(d)) delete data.citation_defs[d];
+      await ops.writeData(serializeToaData(data));
+      return { marked, defs: Object.keys(data.citation_defs).length };
+    });
+  };
+
+  $('sel').onclick = () => {
+    let n = 0;
+    try {
+      cool.document.onSelectionChanged = () => { n++; say('selectionChanged #' + n + ' at ' + new Date().toLocaleTimeString()); };
+      say('listening\u2026');
+    } catch (e) { say('assigning onSelectionChanged FAILED: ' + ((e && (e.stack || e.message)) || e)); return; }
+    setTimeout(() => {
+      try { cool.document.onSelectionChanged = null; } catch (e) { say('reset FAILED: ' + ((e && (e.stack || e.message)) || e)); }
+      say('selection listener done; total events: ' + n);
+    }, 20000);
+  };
+
+  function remoteUndoProbe(C, doUndo) {
+    const out = {};
+    let um = null;
+    try {
+      const desktop = uno.idl.com.sun.star.frame.Desktop.create(uno.componentContext);
+      um = desktop.getCurrentFrame().getController().getModel().getUndoManager();
+      out.hasUM = !!um;
+    } catch (e) { out.hasUM = 'error: ' + e.Message; return out; }
+    if (doUndo) {
+      try { um.undo(); out.undone = true; } catch (e) { out.undone = 'error: ' + e.Message; }
+    }
+    try { out.isUndoPossible = um.isUndoPossible(); } catch (e) { out.isUndoPossible = 'error: ' + e.Message; }
+    try { out.currentTitle = um.getCurrentUndoActionTitle(); } catch (e) { out.currentTitle = 'error: ' + e.Message; }
+    try { out.allTitles = Array.from(um.getAllUndoActionTitles()); } catch (e) { out.allTitles = 'error: ' + e.Message; }
+    return out;
+  }
+  $('undoprobe').onclick = () => run('undo probe', () => cool.callRemote(remoteUndoProbe, ops.C, false));
+  $('undoonce').onclick = () => run('API undo once', () => cool.callRemote(remoteUndoProbe, ops.C, true));
+
+  const dualTest = (label, order) => {
+    let nm2 = 0, ns = 0;
+    say('listening (' + label + ')\u2026');
+    const assign = {
+      modified: () => { cool.document.onModified = () => { nm2++; say('modified #' + nm2 + ' at ' + new Date().toLocaleTimeString()); }; },
+      selection: () => { cool.document.onSelectionChanged = () => { ns++; say('selection #' + ns + ' at ' + new Date().toLocaleTimeString()); }; },
+    };
+    for (const k of order) {
+      try { assign[k](); say('assigned ' + k + ' OK'); } catch (e) { say('assigning ' + k + ' FAILED: ' + ((e && (e.stack || e.message)) || e)); }
+    }
+    setTimeout(() => {
+      for (const [k, prop] of [['modified', 'onModified'], ['selection', 'onSelectionChanged']]) {
+        try { cool.document[prop] = null; } catch (e) { say('reset ' + k + ' FAILED: ' + ((e && (e.stack || e.message)) || e)); }
+      }
+      say('test ' + label + ' done; modified=' + nm2 + ' selection=' + ns);
+    }, 20000);
+  };
+  $('lb').onclick = () => dualTest('both: modified first', ['modified', 'selection']);
+  $('lc').onclick = () => dualTest('both: selection first', ['selection', 'modified']);
+  $('clear').onclick = () => { log.length = 0; out.textContent = 'Log cleared.'; };
+  $('copy').onclick = () => {
+    if (navigator.clipboard) navigator.clipboard.writeText(log.join('\n')).then(() => say('(log copied)'), () => say('(copy blocked)'));
+    else say('(no clipboard; long-press the log)');
+  };
+</script>
+</body>
+</html>

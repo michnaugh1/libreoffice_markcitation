@@ -1,0 +1,32 @@
+<!doctype html>
+<html>
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Confirm</title>
+<script src="../../../cool.js"></script>
+<style>
+  body { margin: 0; padding: 14px; font: 15px/1.4 system-ui, sans-serif; color: #222; background: #fff; }
+  h3 { margin: 0 0 8px; font-size: 17px; }
+  p { margin: 0 0 16px; white-space: pre-wrap; }
+  .row { display: flex; gap: 10px; justify-content: flex-end; }
+  button { min-height: 44px; min-width: 96px; padding: 0 16px; font-size: 15px; border-radius: 8px;
+           border: 1px solid #b8b8b8; background: #f4f4f4; color: #222; }
+  button.ok { background: #1a5fb4; border-color: #1a5fb4; color: #fff; }
+</style>
+</head>
+<body>
+<h3 id="title"></h3>
+<p id="msg"></p>
+<div class="row"><button id="cancel">Cancel</button><button id="ok" class="ok"></button></div>
+<script type="module">
+  import { takeDialogInput } from '../js/dialog-io.js';
+  const input = takeDialogInput();
+  document.getElementById('title').textContent = input.title || 'Confirm';
+  document.getElementById('msg').textContent = input.message || '';
+  document.getElementById('ok').textContent = input.okLabel || 'OK';
+  document.getElementById('ok').onclick = () => cool.dialog.close(true);
+  document.getElementById('cancel').onclick = () => cool.dialog.cancel();
+</script>
+</body>
+</html>

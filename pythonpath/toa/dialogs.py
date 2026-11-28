@@ -375,10 +375,6 @@ def show_manage_categories_dialog(ctx, frame, custom_categories, default_categor
     _std_btn("btn_down", "Move Down", 52)
     _std_btn("btn_rem",  "Remove",    70)
 
-    # Set ActionCommands so the handler can identify which button was clicked
-    for name, cmd in [("btn_up", "up"), ("btn_down", "down"), ("btn_rem", "remove")]:
-        dlg.getByName(name).ActionCommand = cmd
-
     # ── New category row ──────────────────────────────────────────────────
     _label(dlg, "lbl_new", 6,  124, 60,  10, "New category:")
     _edit (dlg, "txt_new", 68, 122, 120, 12)
@@ -387,7 +383,6 @@ def show_manage_categories_dialog(ctx, frame, custom_categories, default_categor
     m.PositionX, m.PositionY, m.Width, m.Height = 194, 122, 70, 14
     m.Label = "Add"
     m.PushButtonType = 0
-    m.ActionCommand  = "add"
     dlg.insertByName("btn_add", m)
 
     # ── OK / Cancel ───────────────────────────────────────────────────────
@@ -399,9 +394,15 @@ def show_manage_categories_dialog(ctx, frame, custom_categories, default_categor
     dialog.setModel(dlg)
     dialog.createPeer(toolkit, frame.getContainerWindow())
 
+    # ActionCommand is a property of the button *control* (XButton), not its
+    # model; setting it on the model raises AttributeError. Set it here, after
+    # createPeer, so the handler can tell which button was clicked.
     handler = _CategoryHandler(dialog, custom_categories)
-    for btn_name in ("btn_up", "btn_down", "btn_rem", "btn_add"):
-        dialog.getControl(btn_name).addActionListener(handler)
+    for btn_name, cmd in (("btn_up", "up"), ("btn_down", "down"),
+                          ("btn_rem", "remove"), ("btn_add", "add")):
+        control = dialog.getControl(btn_name)
+        control.setActionCommand(cmd)
+        control.addActionListener(handler)
 
     result = dialog.execute()
     final  = handler.categories if result == 1 else None

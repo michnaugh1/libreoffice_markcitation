@@ -18,3 +18,6 @@ __pycache__/
 # OS
 .DS_Store
 Thumbs.db
+
+# Local deploy config (private server details)
+collabora/deploy.env
