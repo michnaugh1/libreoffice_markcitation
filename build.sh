@@ -20,7 +20,8 @@ zip -r "$OUT" \
   ProtocolHandler.xcu \
   description.xml \
   description-en.txt \
-  LICENSE
+  LICENSE \
+  -x '*__pycache__*' '*.pyc' '*.pyo' '*.DS_Store'
 
 echo ""
 echo "Built: $OUT"

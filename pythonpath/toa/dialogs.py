@@ -99,6 +99,8 @@ class _BasedOnHandler(unohelper.Base, XItemListener):
     # XItemListener
     def itemStateChanged(self, event):
         idx = self.dialog.getControl("lst_based").getSelectedItemPos()
+        if idx < 0:
+            return
         if idx == 0:
             self._selected_def_id = None
             self._set_editable(True)
@@ -198,9 +200,12 @@ def show_mark_dialog(ctx, frame, selected_text, categories,
 
     # ── Category ──────────────────────────────────────────────────────────
     cat_val = initial.get("category", categories[0]) if initial else categories[0]
-    sel_idx = categories.index(cat_val) if cat_val in categories else 0
+    cat_choices = list(categories)
+    if cat_val and cat_val not in cat_choices:
+        cat_choices.append(cat_val)
+    sel_idx = cat_choices.index(cat_val) if cat_val in cat_choices else 0
     _label  (dlg, "lbl_cat", 6, y,     64,  10, "Category:")
-    _listbox(dlg, "lst_cat", 72, y - 2, 182, 12, categories, sel_idx)
+    _listbox(dlg, "lst_cat", 72, y - 2, 182, 12, cat_choices, sel_idx)
     y += 22
 
     # ── Buttons ───────────────────────────────────────────────────────────
@@ -224,9 +229,11 @@ def show_mark_dialog(ctx, frame, selected_text, categories,
         if handler is not None and handler.selected_def_id is not None:
             data = {"def_id": handler.selected_def_id}
         else:
+            def _clean(s):
+                return " ".join(s.replace("\t", " ").replace("\r", " ").replace("\n", " ").split())
             data = {
-                "long_form":  dialog.getControl("txt_long").getText(),
-                "short_form": dialog.getControl("txt_short").getText(),
+                "long_form":  _clean(dialog.getControl("txt_long").getText()),
+                "short_form": _clean(dialog.getControl("txt_short").getText()),
                 "category":   dialog.getControl("lst_cat").getSelectedItem(),
                 "def_id":     None,
             }
@@ -245,9 +252,10 @@ class _CategoryHandler(unohelper.Base, XActionListener):
     Manage Categories dialog without closing it.
     """
 
-    def __init__(self, dialog, initial_categories):
+    def __init__(self, dialog, initial_categories, default_categories=()):
         self.dialog = dialog
         self.categories = list(initial_categories)
+        self.defaults = set(default_categories)
 
     # XActionListener
     def actionPerformed(self, event):
@@ -274,7 +282,7 @@ class _CategoryHandler(unohelper.Base, XActionListener):
 
     def _add(self):
         txt = self.dialog.getControl("txt_new").getText().strip()
-        if not txt or txt in self.categories:
+        if not txt or txt in self.categories or txt in self.defaults:
             return
         self.categories.append(txt)
         self._refresh(len(self.categories) - 1)
@@ -322,7 +330,7 @@ def show_build_options_dialog(ctx, frame, passim_threshold):
     if result == 1:
         try:
             threshold = int(dialog.getControl("txt_passim").getText().strip())
-            threshold = max(1, threshold)
+            threshold = max(1, min(99, threshold))
         except ValueError:
             threshold = passim_threshold
         dialog.dispose()
@@ -351,11 +359,15 @@ def show_manage_categories_dialog(ctx, frame, custom_categories, default_categor
     dlg.Title  = "Manage Custom Categories"
 
     # ── Info about fixed defaults ─────────────────────────────────────────
-    _label(dlg, "lbl_note", 6, 6, 258, 10,
-           "Standard categories (fixed): " + ", ".join(default_categories))
+    note_model = dlg.createInstance("com.sun.star.awt.UnoControlFixedTextModel")
+    note_model.PositionX, note_model.PositionY = 6, 6
+    note_model.Width, note_model.Height = 258, 18
+    note_model.Label = "Standard categories (fixed): " + ", ".join(default_categories)
+    note_model.MultiLine = True
+    dlg.insertByName("lbl_note", note_model)
 
     # ── Custom categories listbox ─────────────────────────────────────────
-    _label(dlg, "lbl_custom", 6, 22, 258, 10, "Custom categories:")
+    _label(dlg, "lbl_custom", 6, 26, 258, 10, "Custom categories:")
 
     lb_model = dlg.createInstance("com.sun.star.awt.UnoControlListBoxModel")
     lb_model.PositionX, lb_model.PositionY = 6, 34
@@ -397,7 +409,7 @@ def show_manage_categories_dialog(ctx, frame, custom_categories, default_categor
     # ActionCommand is a property of the button *control* (XButton), not its
     # model; setting it on the model raises AttributeError. Set it here, after
     # createPeer, so the handler can tell which button was clicked.
-    handler = _CategoryHandler(dialog, custom_categories)
+    handler = _CategoryHandler(dialog, custom_categories, default_categories)
     for btn_name, cmd in (("btn_up", "up"), ("btn_down", "down"),
                           ("btn_rem", "remove"), ("btn_add", "add")):
         control = dialog.getControl(btn_name)
@@ -405,6 +417,10 @@ def show_manage_categories_dialog(ctx, frame, custom_categories, default_categor
         control.addActionListener(handler)
 
     result = dialog.execute()
-    final  = handler.categories if result == 1 else None
+    if result == 1:
+        handler._add()
+        final = handler.categories
+    else:
+        final = None
     dialog.dispose()
     return final

@@ -76,10 +76,22 @@ test('v1 migration is deterministic and maps marks to the right defs', () => {
   assert.equal(a.citation_defs[a.citation_marks[Cc]].short_form, 'amend. XIV');
   assert.equal(a.citation_defs[a.citation_marks[A]].short_form, 'Brown');
 });
+test('v1 migration picks the smallest mark id as def id regardless of key order (matches desktop)', () => {
+  const A = 'a'.repeat(32), B = 'b'.repeat(32);
+  const cit = { long_form: 'L', short_form: 'S', category: 'Cases' };
+  const { data } = parseToaData(JSON.stringify({ citations: { [B]: cit, [A]: cit } }));
+  assert.equal(data.citation_marks[A], A);
+  assert.equal(data.citation_marks[B], A);
+  assert.deepEqual(Object.keys(data.citation_defs), [A]);
+});
 test('wrong-typed keys are reported as errors', () => {
   assert.ok(parseToaData('{"citation_defs":{},"citation_marks":[]}').error);
   assert.ok(parseToaData('{"citation_defs":null,"citation_marks":{}}').error);
   assert.ok(parseToaData('{"citation_defs":[],"citation_marks":{}}').error);
   assert.ok(parseToaData('{"citation_defs":{},"citation_marks":{},"custom_categories":"x"}').error);
+  assert.ok(parseToaData('{"citation_defs":{"d1":null},"citation_marks":{}}').error);
+  assert.ok(parseToaData('{"citation_defs":{"d1":{"long_form":"x"}},"citation_marks":{}}').error);
+  assert.ok(parseToaData('{"citation_defs":{},"citation_marks":{"m1":123}}').error);
+  assert.ok(parseToaData('{"citations":[]}').error);
   assert.equal(parseToaData('{"citation_defs":{},"citation_marks":{}}').error, null);
 });

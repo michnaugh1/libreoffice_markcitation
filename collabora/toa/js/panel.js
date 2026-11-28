@@ -1,5 +1,5 @@
 // Persistent TOA panel: state, refresh cycle, wiring. Later tasks add command handlers here.
-import { readState, jumpToMark, markSelection, removeMarkBookmark, renameBookmark, markRange, clearRangeStyle, writeData, setHighlight, insertTable, undoLast, undoDepth, readCursorMark } from './uno-ops.js';
+import { readState, jumpToMark, markSelection, removeMarkBookmark, renameBookmark, markRange, clearRangeStyle, writeData, removeDataProperty, setHighlight, insertTable, undoLast, undoDepth, readCursorMark } from './uno-ops.js';
 import { buildTableParagraphs } from './toa-layout.js';
 import { parseToaData, serializeToaData, DEFAULT_PASSIM_THRESHOLD, newId, bookmarkName, newDef, editDef, addMark, removeMark, allCategories } from './model.js';
 import { openDialog } from './dialog-io.js';
@@ -20,7 +20,7 @@ import { DEFAULT_CATEGORIES, emptyData } from './model.js';
 
 export const state = { data: null, parseError: null, classified: null, readState: null, cursorMarkName: null };
 const readGate = createReadGate(); // orders every read that may set the cursor mark name
-const ui = { filter: '', openCats: new Set(), openDefs: new Set(), attOpen: false, catsInit: false };
+const ui = { filter: '', openCats: new Set(), seenCats: new Set(), openDefs: new Set(), attOpen: false };
 const $ = (id) => document.getElementById(id);
 
 export const canWrite = () => state.data !== null && !state.parseError;
@@ -89,9 +89,11 @@ function render() {
     return;
   }
   const groups = panelGroups(state.data, state.classified.linked, ui.filter);
-  if (!ui.catsInit && groups.length) { // first load: categories start expanded
-    groups.forEach((g) => ui.openCats.add(g.category));
-    ui.catsInit = true;
+  for (const g of groups) {
+    if (!ui.seenCats.has(g.category)) {
+      ui.seenCats.add(g.category);
+      ui.openCats.add(g.category); // new categories start expanded
+    }
   }
   const filtering = ui.filter.trim() !== '';
   const listUi = filtering ? { filtering, openCats: new Set(groups.map((g) => g.category)), openDefs: new Set(groups.flatMap((g) => g.defs.map((d) => d.defId))) } : { ...ui, filtering };
@@ -109,6 +111,10 @@ function render() {
 // value for a bookmark when a cheap refresh returns none.
 const pageCache = new Map();
 function mergePages(rs, withPages) {
+  const liveNames = new Set(rs.bookmarks.map((b) => b.name));
+  for (const k of pageCache.keys()) {
+    if (!liveNames.has(k)) pageCache.delete(k);
+  }
   for (const b of rs.bookmarks) {
     if (withPages) pageCache.set(b.name, b.page);
     else if ((b.page === null || b.page === undefined) && pageCache.has(b.name)) b.page = pageCache.get(b.name);
@@ -119,6 +125,7 @@ let seq = 0;
 let onFirstRead = null; // run once after the first successful read, whenever that happens
 let lastScanAt = 0;
 let lastUnmarked = [];
+let withPagesInFlight = 0;
 const SCAN_EVERY_MS = 5000;
 export async function refresh({ withPages = false, quiet = false } = {}) {
   const mine = ++seq;
@@ -126,6 +133,7 @@ export async function refresh({ withPages = false, quiet = false } = {}) {
   if (!quiet) renderCursor($('cursor-row'), $('cursor-label'), ''); // never show a stale label while reading
   let rs;
   let scan = false;
+  if (withPages) withPagesInFlight += 1;
   try {
     // Full refreshes always scan for unmarked styled text; quiet (selection-driven) ones at most every 5 s.
     scan = !quiet || Date.now() - lastScanAt > SCAN_EVERY_MS;
@@ -136,20 +144,28 @@ export async function refresh({ withPages = false, quiet = false } = {}) {
       if (readGate.accept(ticket)) { state.cursorMarkName = null; renderCursor($('cursor-row'), $('cursor-label'), ''); }
     } else setStatus(`Could not read the document: ${e && e.message ? e.message : e}`, 'error');
     return false;
+  } finally {
+    if (withPages) withPagesInFlight -= 1;
   }
+  if (withPages) mergePages(rs, true); // preserve page lookup even if a non-withPages read superseded seq
   if (mine !== seq) return; // a newer refresh superseded this one
-  mergePages(rs, withPages);
-  if (Array.isArray(rs.unmarked)) { lastUnmarked = rs.unmarked; lastScanAt = Date.now(); } else rs.unmarked = lastUnmarked;
-  const { data, error } = parseToaData(rs.toaDataRaw);
-  state.readState = rs;
-  if (readGate.accept(ticket)) state.cursorMarkName = rs.cursorMarkName || null;
-  state.parseError = error;
-  state.data = error ? null : data;
-  state.classified = error ? null : classifyBookmarks(data, rs.bookmarks, rs.unmarked);
-  if (!quiet && !error && $('status').className === 'error') setStatus('');
-  render();
-  if (onFirstRead) { const f = onFirstRead; onFirstRead = null; f(); }
-  return true;
+  if (!withPages) mergePages(rs, false);
+  try {
+    if (Array.isArray(rs.unmarked)) { lastUnmarked = rs.unmarked; lastScanAt = Date.now(); } else rs.unmarked = lastUnmarked;
+    const { data, error } = parseToaData(rs.toaDataRaw);
+    state.readState = rs;
+    if (readGate.accept(ticket)) state.cursorMarkName = rs.cursorMarkName || null;
+    state.parseError = error;
+    state.data = error ? null : data;
+    state.classified = error ? null : classifyBookmarks(data, rs.bookmarks, rs.unmarked);
+    if (!quiet && !error && $('status').className === 'error') setStatus('');
+    render();
+    if (onFirstRead) { const f = onFirstRead; onFirstRead = null; f(); }
+    return true;
+  } catch (e) {
+    if (!quiet) setStatus(`Could not process document state: ${errText(e)}`, 'error');
+    return false;
+  }
 }
 
 const errText = (e) => (e && e.message ? e.message : String(e));
@@ -187,7 +203,8 @@ async function undoTop() {
     if (!r || !r.ok) { refuse('document'); return; }
   }
   try {
-    await writeData(top.dataBefore === null ? serializeToaData(emptyData()) : top.dataBefore);
+    if (top.dataBefore === null) await removeDataProperty();
+    else await writeData(top.dataBefore);
   } catch (e) {
     undoStack.clear();
     await refresh();
@@ -211,20 +228,24 @@ async function runDialog(input, size, name = 'mark') {
 async function markCitation() {
   const { rs, data, error } = await freshData();
   if (error) { setStatus(parseErrorStatus(error), 'error'); return; }
-  const selectedText = rs.selectionText || '';
-  if (selectedText.trim() === '') { setStatus('Select the full citation text first.', 'error'); return; }
+  if (rs.cursorMarkName) {
+    setStatus('Selection is already inside a marked citation — use Edit Citation or Remove instead.', 'error');
+    return;
+  }
+  const rawSelectedText = rs.selectionText || '';
+  if (rawSelectedText.trim() === '') { setStatus('Select the full citation text first.', 'error'); return; }
+  const selectedText = rawSelectedText.replace(/\s+/g, ' ').trim();
   const defs = Object.entries(data.citation_defs).map(([defId, d]) => ({ defId, ...d }));
   const res = await runDialog({ mode: 'mark', selectedText, categories: allCategories(data), defs },
     { title: 'Mark Citation', width: 420, height: 380 });
   if (!res) return; // cancelled: nothing was inserted
   if (!validateMarkResult(res)) { setStatus('Invalid citation fields; nothing was marked.', 'error'); return; }
   const cur = await readState({ withPages: false });
-  if ((cur.selectionText || '') !== selectedText) {
+  if ((cur.selectionText || '') !== rawSelectedText) {
     setStatus('Selection changed while the dialog was open — nothing was marked.', 'error');
     return;
   }
   const name = bookmarkName(newId());
-  const before = await rawNow();
   const m = await markSelection(name);
   if (!m.ok) {
     if (m.reason === 'no-selection') setStatus('Select the full citation text first.', 'error');
@@ -234,9 +255,11 @@ async function markCitation() {
   }
   const rollback = async () => { try { await removeMarkBookmark(name); } catch (e) { /* best effort */ } };
   let label;
+  let before;
   try {
     const f = await freshData();
     if (f.error) { await rollback(); setStatus(parseErrorStatus(f.error), 'error'); return; }
+    before = f.rs.toaDataRaw;
     let defId = res.def_id;
     if (defId) {
       if (!f.data.citation_defs[defId]) { await rollback(); setStatus('That citation no longer exists; nothing was marked.', 'error'); return; }
@@ -332,7 +355,12 @@ async function buildTable() {
     { title, width: 380, height: 340 }, 'confirm');
   const drift = driftCount(c);
   if (drift > 0 && (await confirmDlg('Build Table', driftWarning(drift), 'Build anyway')) !== true) return;
-  if (f.rs.hasTableBookmark && (await confirmDlg('Table Already Exists', DUPLICATE_TABLE_MESSAGE, 'Insert anyway')) !== true) return;
+  if (f.rs.hasTableSection) {
+    if ((await confirmDlg('Update Table of Authorities',
+      'A Table of Authorities already exists in this document.\n\nDo you want to update it in-place?', 'Update')) !== true) return;
+  } else if (f.rs.hasTableBookmark) {
+    if ((await confirmDlg('Table Already Exists', DUPLICATE_TABLE_MESSAGE, 'Insert anyway')) !== true) return;
+  }
   const stored = parseThreshold(String(f.data.passim_threshold));
   const opt = await runDialog({ passimThreshold: stored ?? DEFAULT_PASSIM_THRESHOLD },
     { title: 'Build Table of Authorities', width: 380, height: 240 }, 'build');
@@ -590,6 +618,7 @@ const handlers = {
     refresh({ withPages: true }); // re-fetch on every expand so pages are fresh
   },
   async jump(name) {
+    if (busy) return;
     try {
       const ok = await jumpToMark(name);
       if (!ok) setStatus('That mark is no longer in the document.', 'error');
@@ -653,8 +682,9 @@ function init() {
   // and re-assigned once more after 2 s if no event has arrived. A poll covers a dead listener.
   let gotEvent = false;
   const onCursor = debounce(async () => {
-    await refresh({ withPages: false, quiet: true });
     gotEvent = true;
+    if (busy || withPagesInFlight > 0) return;
+    await refresh({ withPages: false, quiet: true });
   }, 400);
   const attach = () => { try { window.cool.document.onSelectionChanged = onCursor; } catch (e) { /* best-effort */ } };
   setInterval(pollCursor, 1500);

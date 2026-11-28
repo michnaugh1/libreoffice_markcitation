@@ -19,9 +19,11 @@ export function canOk({ defId, long_form, short_form }) {
   return String(long_form ?? '').trim() !== '' && String(short_form ?? '').trim() !== '';
 }
 
+const cleanField = (s) => String(s ?? '').replace(/[\t\r\n]+/g, ' ').trim();
+
 export function buildResult({ defId, long_form, short_form, category }) {
   if (defId) return { def_id: defId };
-  return { long_form, short_form, category, def_id: null };
+  return { long_form: cleanField(long_form), short_form: cleanField(short_form), category, def_id: null };
 }
 
 // Field values to show: a chosen def, else edit-mode initial, else the selected text.

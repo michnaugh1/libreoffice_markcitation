@@ -47,6 +47,11 @@
   import { addCategory, removeCategory, moveCategory, usageNote } from '../js/categories.js';
   const $ = (id) => document.getElementById(id);
   const input = takeDialogInput();
+  if (!input.__ready) {
+    $('err').textContent = 'Dialog input unavailable — please close and retry.';
+    $('ok').disabled = true;
+    $('add').disabled = true;
+  }
   const defaults = Array.isArray(input.defaults) ? input.defaults : [];
   const usage = input.usage || {};
   let custom = Array.isArray(input.custom) ? [...input.custom] : [];
@@ -86,7 +91,15 @@
     custom = removeCategory(custom, sel); sel = -1; draw();
     $('err').textContent = n ? `Removed. ${n} citation${n === 1 ? '' : 's'} keep this category (listed last in the table).` : '';
   };
-  $('ok').onclick = () => cool.dialog.close(custom);
+  $('ok').onclick = () => {
+    const pending = $('name').value.trim();
+    if (pending) {
+      const r = addCategory(defaults, custom, pending);
+      if (!r.ok) { $('err').textContent = r.error || 'Invalid category name.'; return; }
+      custom = r.custom;
+    }
+    cool.dialog.close(custom);
+  };
   $('cancel').onclick = () => cool.dialog.cancel();
   draw();
 </script>

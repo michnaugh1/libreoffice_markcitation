@@ -42,7 +42,10 @@ function migrateV1(data) {
   const defs = {};
   const marks = {};
   const sigToDef = new Map();
-  for (const [markId, info] of Object.entries(old && typeof old === 'object' ? old : {})) {
+  // Sorted by markId so the first id of each group (the def id) matches desktop data.py.
+  const entries = Object.entries(old && typeof old === 'object' ? old : {})
+    .sort(([a], [b]) => (a < b ? -1 : a > b ? 1 : 0));
+  for (const [markId, info] of entries) {
     const i = info || {};
     const sig = [i.long_form ?? '', i.short_form ?? '', i.category ?? ''];
     const key = JSON.stringify(sig);
@@ -73,20 +76,36 @@ export function parseToaData(raw) {
   if (data === null || typeof data !== 'object' || Array.isArray(data)) {
     return { data: emptyData(), error: 'TOA_DATA is not a JSON object' };
   }
-  if ('citations' in data) migrateV1(data);
+  const isPlain = (v) => v !== null && typeof v === 'object' && !Array.isArray(v);
+  if ('citations' in data) {
+    if (!isPlain(data.citations)) {
+      return { data: emptyData(), error: 'TOA_DATA v1 citations is not an object' };
+    }
+    migrateV1(data);
+  }
   const defaults = emptyData();
   for (const key of Object.keys(defaults)) {
     if (!(key in data)) data[key] = defaults[key];
   }
-  const isPlain = (v) => v !== null && typeof v === 'object' && !Array.isArray(v);
   if (!isPlain(data.citation_defs)) {
     return { data: emptyData(), error: 'TOA_DATA citation_defs is not an object' };
+  }
+  for (const [defId, def] of Object.entries(data.citation_defs)) {
+    if (!isPlain(def) || typeof def.long_form !== 'string' ||
+        typeof def.short_form !== 'string' || typeof def.category !== 'string') {
+      return { data: emptyData(), error: `TOA_DATA citation_defs[${defId}] is invalid` };
+    }
   }
   if (!isPlain(data.citation_marks)) {
     return { data: emptyData(), error: 'TOA_DATA citation_marks is not an object' };
   }
-  if (!Array.isArray(data.custom_categories)) {
-    return { data: emptyData(), error: 'TOA_DATA custom_categories is not a list' };
+  for (const [markId, defId] of Object.entries(data.citation_marks)) {
+    if (typeof defId !== 'string') {
+      return { data: emptyData(), error: `TOA_DATA citation_marks[${markId}] is not a string` };
+    }
+  }
+  if (!Array.isArray(data.custom_categories) || !data.custom_categories.every((c) => typeof c === 'string')) {
+    return { data: emptyData(), error: 'TOA_DATA custom_categories is not a list of strings' };
   }
   return { data, error: null };
 }

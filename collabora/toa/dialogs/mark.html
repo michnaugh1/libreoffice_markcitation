@@ -39,6 +39,10 @@
   import { sortDefs, previewText, canOk, buildResult, fieldsFor, linkingLine, suggestionLine } from '../js/mark-dialog.js';
   const $ = (id) => document.getElementById(id);
   const input = takeDialogInput();
+  if (!input.__ready) {
+    $('preview').textContent = 'Dialog input unavailable — please close and retry.';
+    $('ok').disabled = true;
+  }
   const isEdit = input.mode === 'edit';
   const selectedText = String(input.selectedText ?? '');
   const categories = Array.isArray(input.categories) && input.categories.length ? input.categories : ['Cases'];
@@ -67,6 +71,9 @@
 
   function fill(def) {
     const v = fieldsFor({ selectedText, categories, def, initial: input.initial });
+    if (v.category && !Array.from($('cat').options).some((o) => o.value === v.category)) {
+      addOption($('cat'), v.category, v.category);
+    }
     $('long').value = v.long_form; $('short').value = v.short_form; $('cat').value = v.category;
   }
   const currentDef = () => { const v = $('based').value; return v === '' ? null : defs[Number(v)]; };

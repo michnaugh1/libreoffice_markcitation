@@ -33,11 +33,13 @@ held the metadata) are migrated automatically on first load.
 """
 
 import json
+import re
 import uuid
 from com.sun.star.beans.PropertyAttribute import REMOVEABLE as PROP_REMOVEABLE
 
 PROP_KEY = "TOA_DATA"
 BOOKMARK_PREFIX = "TOA_"
+_CITATION_BM_RE = re.compile(r"^TOA_([0-9a-f]{32})$")
 
 # Standard legal TOA categories, in the conventional order they appear in
 # court briefs and appellate submissions.
@@ -52,36 +54,83 @@ DEFAULT_CATEGORIES = [
 
 DEFAULT_PASSIM_THRESHOLD = 5
 
-_EMPTY_DATA = {
-    "citation_defs":  {},
-    "citation_marks": {},
-    "custom_categories": [],
-    "highlights_on": True,
-    "passim_threshold": DEFAULT_PASSIM_THRESHOLD,
-}
+def empty_data():
+    """Return a fresh empty v2 TOA data dict (no shared mutable containers)."""
+    return {
+        "citation_defs":     {},
+        "citation_marks":    {},
+        "custom_categories": [],
+        "highlights_on":     True,
+        "passim_threshold":  DEFAULT_PASSIM_THRESHOLD,
+    }
 
 
-def load(doc):
+def load_checked(doc):
     """
     Load TOA data from the document's user-defined properties.
-    Migrates v1 format transparently. Returns a dict matching the v2
-    schema above; never raises.
+    Migrates v1 format transparently. Returns (data, error_message_or_None);
+    never raises. Mutating commands must abort when error is not None so
+    damaged TOA_DATA is never overwritten.
     """
     props = doc.getDocumentProperties().getUserDefinedProperties()
     prop_info = props.getPropertySetInfo()
     if not prop_info.hasPropertyByName(PROP_KEY):
-        return dict(_EMPTY_DATA)
+        return empty_data(), None
     try:
         raw = props.getPropertyValue(PROP_KEY)
+        if not isinstance(raw, str):
+            return empty_data(), "TOA_DATA property is not a string."
         data = json.loads(raw)
+        if not isinstance(data, dict):
+            return empty_data(), "TOA_DATA JSON root must be an object."
         if "citations" in data:
+            if not isinstance(data["citations"], dict):
+                return empty_data(), "TOA_DATA v1 'citations' must be an object."
             _migrate_v1(data)
-        # Forward-compat: ensure all top-level keys exist
-        for key, default in _EMPTY_DATA.items():
-            data.setdefault(key, default)
-        return data
-    except Exception:
-        return dict(_EMPTY_DATA)
+        defaults = empty_data()
+        for key, default in defaults.items():
+            if key not in data:
+                data[key] = default
+        err = _validate_v2(data)
+        if err:
+            return empty_data(), err
+        return data, None
+    except Exception as exc:
+        return empty_data(), f"Could not parse TOA_DATA: {exc}"
+
+
+def load(doc):
+    """Backwards-compatible wrapper returning only the data dict."""
+    data, _ = load_checked(doc)
+    return data
+
+
+def _validate_v2(data):
+    """Validate v2 schema types. Returns an error string or None."""
+    defs = data.get("citation_defs")
+    marks = data.get("citation_marks")
+    cats = data.get("custom_categories")
+    if not isinstance(defs, dict):
+        return "TOA_DATA 'citation_defs' must be an object."
+    if not isinstance(marks, dict):
+        return "TOA_DATA 'citation_marks' must be an object."
+    if not isinstance(cats, list) or not all(isinstance(c, str) for c in cats):
+        return "TOA_DATA 'custom_categories' must be a list of strings."
+    for def_id, info in defs.items():
+        if not isinstance(info, dict):
+            return f"TOA_DATA citation_defs[{def_id!r}] must be an object."
+        for field in ("long_form", "short_form", "category"):
+            if not isinstance(info.get(field), str):
+                return f"TOA_DATA citation_defs[{def_id!r}].{field} must be a string."
+    for mark_id, def_id in marks.items():
+        if not isinstance(def_id, str):
+            return f"TOA_DATA citation_marks[{mark_id!r}] must be a string."
+    if not isinstance(data.get("highlights_on"), bool):
+        data["highlights_on"] = bool(data.get("highlights_on", True))
+    pt = data.get("passim_threshold")
+    if isinstance(pt, bool) or not isinstance(pt, int) or pt < 1:
+        data["passim_threshold"] = DEFAULT_PASSIM_THRESHOLD
+    return None
 
 
 def _migrate_v1(data):
@@ -89,21 +138,24 @@ def _migrate_v1(data):
     Upgrade v1 flat citations dict to v2 defs + marks in place.
 
     Groups v1 entries that share the same (long_form, short_form, category)
-    tuple into a single definition, so re-used citations become one def
-    pointed to by multiple marks.
+    tuple into a single definition, using the first mark_id deterministically
+    as the def_id (matching Collabora's model.js).
     """
     old = data.pop("citations", {})
-    defs  = {}
+    defs = {}
     marks = {}
     sig_to_def_id = {}
-    for mark_id, info in old.items():
+    for mark_id in sorted(old.keys()):
+        info = old[mark_id]
+        if not isinstance(info, dict):
+            raise ValueError(f"v1 citation {mark_id!r} must be an object.")
         sig = (
-            info.get("long_form",  ""),
-            info.get("short_form", ""),
-            info.get("category",   ""),
+            str(info.get("long_form",  "")),
+            str(info.get("short_form", "")),
+            str(info.get("category",   "")),
         )
         if sig not in sig_to_def_id:
-            def_id = new_id()
+            def_id = mark_id
             sig_to_def_id[sig] = def_id
             defs[def_id] = {
                 "long_form":  sig[0],
@@ -144,10 +196,9 @@ def bookmark_name(mark_id):
 
 
 def citation_id_from_bookmark(name):
-    """Return the mark ID embedded in a bookmark name, or None."""
-    if name.startswith(BOOKMARK_PREFIX):
-        return name[len(BOOKMARK_PREFIX):]
-    return None
+    """Return the 32-char hex mark ID embedded in a citation bookmark name, or None."""
+    m = _CITATION_BM_RE.match(name or "")
+    return m.group(1) if m else None
 
 
 # ── Mark / definition helpers ──────────────────────────────────────────────────

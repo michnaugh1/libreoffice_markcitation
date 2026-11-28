@@ -13,7 +13,7 @@
     <node oor:name="OfficeMenuBar">
       <node oor:name="org.toa.menu" oor:op="replace">
         <prop oor:name="Title">
-          <value xml:lang="en-US">~TOA</value>
+          <value xml:lang="en-US">T~OA</value>
         </prop>
         <prop oor:name="Target">
           <value>_self</value>
@@ -144,7 +144,7 @@
               <value>org.toa.command:ManageCategories</value>
             </prop>
             <prop oor:name="Title">
-              <value xml:lang="en-US">~Manage Categories...</value>
+              <value xml:lang="en-US">Manage ~Categories...</value>
             </prop>
             <prop oor:name="Target">
               <value>_self</value>

@@ -27,12 +27,14 @@ export function renderList(container, groups, ui, on) {
   for (const g of groups) {
     const open = ui.openCats.has(g.category);
     const gh = headButton('grp-head', open ? '▾' : '▸', g.category, String(groupCount(g)));
+    gh.setAttribute('aria-expanded', String(open));
     gh.onclick = () => on.toggleCat(g.category);
     frag.append(gh);
     if (!open) continue;
     for (const d of g.defs) {
       const dOpen = ui.openDefs.has(d.defId);
       const dh = headButton('def-head', dOpen ? '▾' : '▸', d.short_form, `×${d.marks.length}`);
+      dh.setAttribute('aria-expanded', String(dOpen));
       dh.title = d.long_form;
       dh.onclick = () => on.toggleDef(d.defId);
       const eb = el('button', 'def-edit', '✎');

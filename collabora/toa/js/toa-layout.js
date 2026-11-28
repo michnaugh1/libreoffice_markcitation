@@ -25,7 +25,7 @@ const cmpEntry = (a, b) => cmp(a[0], b[0]) || cmp(a[1], b[1]) || cmp(a[2], b[2])
 // linkedIds (optional Set of mark ids present as bookmarks): only those count as `unresolved`;
 // stale marks (data without a bookmark) are reported by the drift warning instead.
 export function buildTableParagraphs(data, pagesByMarkId, threshold, linkedIds) {
-  const groups = new Map(); // category -> Map(short_form -> group)
+  const groups = new Map(); // category -> Map(defId -> group)
   const unresolved = [];
   for (const [markId, defId] of Object.entries(data.citation_marks)) {
     const def = data.citation_defs[defId];
@@ -37,16 +37,12 @@ export function buildTableParagraphs(data, pagesByMarkId, threshold, linkedIds) 
     }
     if (!groups.has(def.category)) groups.set(def.category, new Map());
     const cat = groups.get(def.category);
-    let g = cat.get(def.short_form);
+    let g = cat.get(defId);
     if (!g) {
-      g = { long_form: def.long_form, pages: new Set(), first_page: page };
-      cat.set(def.short_form, g);
+      g = { long_form: def.long_form, pages: new Set() };
+      cat.set(defId, g);
     }
     g.pages.add(page);
-    if (page < g.first_page) {
-      g.first_page = page;
-      g.long_form = def.long_form;
-    }
   }
 
   if (groups.size === 0) return { paragraphs: [], unresolved };
@@ -60,8 +56,8 @@ export function buildTableParagraphs(data, pagesByMarkId, threshold, linkedIds) 
   order.forEach((category, i) => {
     if (i > 0) paragraphs.push({ kind: 'blank', text: '' });
     paragraphs.push({ kind: 'heading', text: category });
-    const rows = [...groups.get(category)].map(([short, g]) =>
-      [short.toLowerCase(), g.long_form, formatPages([...g.pages], threshold)]);
+    const rows = [...groups.get(category).values()].map((g) =>
+      [g.long_form.toLowerCase(), g.long_form, formatPages([...g.pages], threshold)]);
     rows.sort(cmpEntry);
     for (const [, longForm, pagesText] of rows) {
       paragraphs.push({ kind: 'entry', text: `${longForm}\t${pagesText}` });

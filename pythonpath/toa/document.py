@@ -71,6 +71,19 @@ def toggle_highlights(doc):
 
 # ── Bookmarks ──────────────────────────────────────────────────────────────────
 
+def _clear_char_style(cursor):
+    """Clear TOA character style without clobbering default fallback."""
+    try:
+        cursor.setPropertyToDefault("CharStyleName")
+        return
+    except Exception:
+        pass
+    try:
+        cursor.setPropertyValue("CharStyleName", NO_CHAR_STYLE)
+    except Exception:
+        cursor.setPropertyValue("CharStyleName", "Standard")
+
+
 def insert_citation_bookmark(doc, text_range, bm_name):
     """
     Apply the TOA character style and insert a named bookmark over text_range.
@@ -81,14 +94,38 @@ def insert_citation_bookmark(doc, text_range, bm_name):
     text = text_range.getText()
     cursor = text.createTextCursorByRange(text_range)
 
-    # Apply character style before the bookmark is inserted so the styled
-    # text is visually marked regardless of highlight toggle state.
-    cursor.setPropertyValue("CharStyleName", TOA_STYLE_NAME)
+    um = doc.getUndoManager()
+    in_ctx = False
+    try:
+        um.enterUndoContext("Mark Citation")
+        in_ctx = True
+    except Exception:
+        pass
 
-    # Create the bookmark and make it cover the cursor's span.
-    bookmark = doc.createInstance("com.sun.star.text.Bookmark")
-    bookmark.setName(bm_name)
-    text.insertTextContent(cursor, bookmark, True)   # True = absorb cursor range
+    style_applied = False
+    try:
+        # Apply character style before the bookmark is inserted so the styled
+        # text is visually marked regardless of highlight toggle state.
+        cursor.setPropertyValue("CharStyleName", TOA_STYLE_NAME)
+        style_applied = True
+
+        # Create the bookmark and make it cover the cursor's span.
+        bookmark = doc.createInstance("com.sun.star.text.Bookmark")
+        bookmark.setName(bm_name)
+        text.insertTextContent(cursor, bookmark, True)   # True = absorb cursor range
+    except Exception:
+        if style_applied:
+            try:
+                _clear_char_style(cursor)
+            except Exception:
+                pass
+        raise
+    finally:
+        if in_ctx:
+            try:
+                um.leaveUndoContext()
+            except Exception:
+                pass
 
 
 def remove_citation_bookmark(doc, bm_name):
@@ -102,13 +139,25 @@ def remove_citation_bookmark(doc, bm_name):
 
     bookmark = bookmarks.getByName(bm_name)
     anchor = bookmark.getAnchor()
-
-    # Clear the character style from the anchored text
     text = anchor.getText()
     cursor = text.createTextCursorByRange(anchor)
-    cursor.setPropertyValue("CharStyleName", NO_CHAR_STYLE)
 
-    text.removeTextContent(bookmark)
+    um = doc.getUndoManager()
+    in_ctx = False
+    try:
+        um.enterUndoContext("Remove Citation Mark")
+        in_ctx = True
+    except Exception:
+        pass
+    try:
+        _clear_char_style(cursor)
+        text.removeTextContent(bookmark)
+    finally:
+        if in_ctx:
+            try:
+                um.leaveUndoContext()
+            except Exception:
+                pass
     return True
 
 
@@ -129,14 +178,17 @@ def find_toa_bookmark_at_cursor(doc, frame, bookmark_prefix):
       starts >= 0  →  anchor.start is before or at cursor  ✓
       ends   <= 0  →  anchor.end   is after  or at cursor  ✓
     """
+    from toa import data as D
     controller = frame.getController()
+    if not hasattr(controller, "getViewCursor"):
+        return None
     view_cursor = controller.getViewCursor()
     bookmarks = doc.getBookmarks()
 
     for i in range(bookmarks.getCount()):
         bm = bookmarks.getByIndex(i)
         name = bm.getName()
-        if not name.startswith(bookmark_prefix):
+        if D.citation_id_from_bookmark(name) is None:
             continue
         anchor = bm.getAnchor()
         if anchor.getText() != view_cursor.getText():
@@ -218,17 +270,20 @@ def get_bookmark_pages(doc, bm_names):
                 results[name] = None
                 continue
 
-            bookmark = bookmarks.getByName(name)
-            anchor = bookmark.getAnchor()
+            try:
+                bookmark = bookmarks.getByName(name)
+                anchor = bookmark.getAnchor()
 
-            view_cursor.gotoRange(anchor.getStart(), False)
-            page = view_cursor.getPage()
+                view_cursor.gotoRange(anchor.getStart(), False)
+                page = view_cursor.getPage()
 
-            if view_cursor.goRight(1, False):
-                page_after = view_cursor.getPage()
-                if page_after > page:
-                    page = page_after   # anchor start was on the boundary
-            results[name] = page
+                if view_cursor.goRight(1, False):
+                    page_after = view_cursor.getPage()
+                    if page_after > page:
+                        page = page_after   # anchor start was on the boundary
+                results[name] = page
+            except Exception:
+                results[name] = None
     finally:
         view_cursor.gotoRange(saved, False)
 

@@ -74,6 +74,8 @@ If the same citation is marked elsewhere in the document, a note tells you how m
 
 The table is inserted immediately, grouped by category, with dot leaders and page numbers.
 
+To update the table after editing, run **Build Table of Authorities** again from anywhere in the document and confirm **Update in-place**. This works in `.odt` and `.docx` and from either editor (desktop or Collabora/iPad).
+
 ### Toggle highlights
 
 Choose **TOA → Toggle Citation Highlights** to show or hide the light-blue marks. Turn them off before exporting to PDF for a clean final document.
@@ -115,7 +117,7 @@ Open a document in Nextcloud, then choose **Extensions menu > Table of Authoriti
 - Copy/paste in Collabora keeps the highlight but drops the citation bookmark. Such text appears under Needs attention, where you can Link it to a citation or Unmark it.
 - Saving as `.docx` from desktop LibreOffice clears the highlight style. The panel notices and offers "Tap to restore".
 - Page numbers follow the pagination of the editor that builds the table. Build the final TOA in the editor that produces the final PDF.
-- There is no in-place table rebuild: building a second table warns you instead of replacing the first.
+- Nextcloud locks a document that is open elsewhere. If it is open in desktop LibreOffice (through the sync client), the iPad opens it read-only and saving fails. Close it on the desktop first.
 - A "legacy UNO API" banner may appear once when the panel first loads. It is harmless.
 - Only body text is scanned for highlighted-but-unmarked text; tables, headers, footers, and footnotes are not.
 
@@ -138,10 +140,16 @@ Documents created with version 1.0.0 are migrated automatically the first time t
 
 ## Changelog
 
+### 1.4.0
+- **Rebuild in place everywhere, including `.docx`** — the table is now marked by a bookmark spanning the whole table instead of a named section, which `.docx` could not store. Rebuilding updates the existing table in `.odt` and `.docx`, from the desktop or the iPad, and tables built in one editor are rebuilt in place by the other. New tables no longer add hidden section breaks to `.docx` files. Tables built with 1.2.0/1.3.0 in `.odt` are converted automatically on their next rebuild; a table whose marker was lost in a `.docx` save under 1.2.0/1.3.0 gets one "Table Already Exists" warning — delete it once and build again.
+- **Safer data handling** — unreadable or malformed citation data now stops a command with an explanation instead of being overwritten; blank Long/Short Form is rejected; marking inside an existing citation is refused; edits are grouped into single undo steps.
+- **Collabora/iPad fixes** — the Needs attention list no longer counts an emptied citation as two problems; 1.0.0 documents migrate identically to the desktop; Undo of the first mark removes the citation data entirely; the table groups citations by definition and sorts by long form; soft page breaks, tracked changes and comments no longer confuse the scan for unmarked highlights; fewer stale-state races in the panel.
+- Fixed the extension's minimum-version declaration so it installs on current LibreOffice.
+
 ### 1.3.0
 - **New: Collabora Online / iPad version** — mark citations and build the Table of Authorities in Nextcloud with Collabora Online, including on an iPad. A sidebar panel offers all the desktop commands plus a panel Undo and a "Needs attention" list that flags and repairs citation marks that have drifted out of sync (including citations pasted in Collabora, which keep their highlight but lose their mark). Documents work in both editors. See [Collabora Online / iPad](#collabora-online--ipad) for setup and known limitations.
 - **Fixed Manage Categories** — the dialog no longer fails with `AttributeError: ActionCommand` when opened.
-- Known gap: tables built on the iPad use the pre-1.2.0 table marker, so the desktop's in-place rebuild doesn't recognise them yet (it warns and inserts a new table); tables built on the desktop are likewise not rebuilt in place from the iPad.
+- Known gap (fixed in 1.4.0): tables built on the iPad use the pre-1.2.0 table marker, so the desktop's in-place rebuild doesn't recognise them yet (it warns and inserts a new table); tables built on the desktop are likewise not rebuilt in place from the iPad.
 
 ### 1.2.0
 - **Rebuild in place** — running Build Table of Authorities again now updates the existing table instead of inserting a duplicate. (A table built under 1.1.0 or earlier still gets one old-style "insert a second table" warning the first time it's rebuilt under 1.2.0.)

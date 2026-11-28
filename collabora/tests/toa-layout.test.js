@@ -43,19 +43,15 @@ test('same citation on several pages becomes one entry', () => {
   const e = entries(buildTableParagraphs(brownTwice(), { [m1]: 7, [m2]: 3 }, 5));
   assert.deepEqual(e, [BROWN + '\t3, 7']);
 });
-test('long form comes from the earliest page', () => {
+test('distinct defs sharing a short form stay separate entries', () => {
   const d = emptyData();
-  add(d, m1, 'Brown (late form)', 'Brown', 'Cases');
-  add(d, m2, 'Brown (early form)', 'Brown', 'Cases');
+  add(d, m1, 'People v. Smith, 100 Mich. 1 (1990)', 'Smith', 'Cases');
+  add(d, m2, 'People v. Smith, 200 Mich. 2 (2000)', 'Smith', 'Cases');
   const e = entries(buildTableParagraphs(d, { [m1]: 9, [m2]: 2 }, 5));
-  assert.deepEqual(e, ['Brown (early form)\t2, 9']);
-});
-test('long form tie: first seen keeps it', () => {
-  const d = emptyData();
-  add(d, m1, 'First form', 'Brown', 'Cases');
-  add(d, m2, 'Second form', 'Brown', 'Cases');
-  const e = entries(buildTableParagraphs(d, { [m1]: 4, [m2]: 4 }, 5));
-  assert.deepEqual(e, ['First form\t4']);
+  assert.deepEqual(e, [
+    'People v. Smith, 100 Mich. 1 (1990)\t9',
+    'People v. Smith, 200 Mich. 2 (2000)\t2',
+  ]);
 });
 test('categories follow default order, blank line between', () => {
   const d = emptyData();
@@ -77,13 +73,13 @@ test('unknown category is appended, not dropped', () => {
   assert.deepEqual(paragraphs.filter((p) => p.kind === 'heading').map((p) => p.text),
     ['Other Authorities', 'Memos', 'Treatises']);
 });
-test('entries sort by lowercased short form, § included', () => {
+test('entries sort by lowercased long form, § included', () => {
   const d = emptyData();
-  add(d, m1, 'Brown LF', 'brown', 'Cases');
-  add(d, m2, 'Anders LF', 'Anders', 'Cases');
-  add(d, m3, 'Sec LF', '§ 1983', 'Cases');
+  add(d, m1, 'brown v. Board', 'b', 'Cases');
+  add(d, m2, 'Anders v. California', 'z', 'Cases');
+  add(d, m3, '§ 1983', 'a', 'Cases');
   const e = entries(buildTableParagraphs(d, { [m1]: 1, [m2]: 2, [m3]: 3 }, 5));
-  assert.deepEqual(e, ['Anders LF\t2', 'Brown LF\t1', 'Sec LF\t3']);
+  assert.deepEqual(e, ['Anders v. California\t2', 'brown v. Board\t1', '§ 1983\t3']);
 });
 test('marks without a page are reported, not printed', () => {
   const r = buildTableParagraphs(brownTwice(), { [m1]: 4 }, 5);

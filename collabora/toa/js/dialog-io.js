@@ -3,7 +3,8 @@ import { dialogUrl } from './panel-util.js';
 const KEY = 'toa-dialog-input';
 
 export async function openDialog(name, input, { title, width, height } = {}) {
-  try { sessionStorage.setItem(KEY, JSON.stringify(input ?? {})); } catch (e) { /* dialog falls back to {} */ }
+  const payload = Object.assign({ __ready: true }, input ?? {});
+  try { sessionStorage.setItem(KEY, JSON.stringify(payload)); } catch (e) { /* dialog checks __ready */ }
   try {
     return await window.cool.dialog.open({ url: dialogUrl(location.pathname, name), title, width, height });
   } finally {
@@ -15,7 +16,6 @@ export function takeDialogInput() {
   let v = {};
   try {
     const raw = sessionStorage.getItem(KEY);
-    sessionStorage.removeItem(KEY);
     v = raw ? JSON.parse(raw) : {};
   } catch (e) { v = {}; }
   return v;

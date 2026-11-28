@@ -13,10 +13,10 @@ export function classifyBookmarks(data, bookmarks, unmarked = []) {
   const has = (o, k) => Object.prototype.hasOwnProperty.call(o, k);
 
   for (const { name, text, page } of bookmarks) {
-    if (!name.startsWith(BOOKMARK_PREFIX) || name === TABLE_BOOKMARK) continue;
+    if (!name.startsWith(BOOKMARK_PREFIX) || /^TOA_TABLE\b/.test(name)) continue;
     const markId = markIdFromBookmark(name);
     if (markId !== null) {
-      if (has(marks, markId) && has(defs, marks[markId])) {
+      if (has(marks, markId) && has(defs, marks[markId]) && String(text ?? '').trim() !== '') {
         linked.push({ name, markId, defId: marks[markId], text, page });
       } else {
         orphans.push({ name, text, page, markId });
@@ -33,7 +33,9 @@ export function classifyBookmarks(data, bookmarks, unmarked = []) {
     }
   }
 
-  const live = new Set(linked.map((l) => l.markId));
+  // A mark whose bookmark still exists (even if emptied, so listed as an orphan) is not stale:
+  // the orphan entry represents it, and its Unmark repair also clears the data entry.
+  const live = new Set([...linked, ...orphans].map((l) => l.markId).filter((id) => id !== null));
   const stale = Object.entries(marks)
     .filter(([markId]) => !live.has(markId))
     .map(([markId, defId]) => ({ markId, defId }));

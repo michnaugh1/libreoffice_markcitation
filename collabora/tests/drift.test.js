@@ -76,6 +76,17 @@ test('deleted text leaves stale entry', () => {
   assert.deepEqual(r.stale, [{ markId: A, defId: D1 }]);
 });
 
+test('TOA_TABLE Copy 1 is ignored and collapsed bookmark is flagged as orphan', () => {
+  const r = classifyBookmarks(sample(), [
+    { name: 'TOA_TABLE Copy 1', text: 'TABLE OF AUTHORITIES', page: 1 },
+    { name: `TOA_${A}`, text: '   ', page: 2 },
+  ]);
+  assert.deepEqual(r.linked, []);
+  assert.equal(r.orphans.length, 1);
+  assert.equal(r.orphans[0].markId, A);
+  assert.equal(r.stale.some((s) => s.markId === A), false); // not double-counted as stale
+});
+
 test('driftCount sums all three', () => {
   const r = classifyBookmarks(sample(), [
     { name: `TOA_${A} Copy 1`, text: 'a', page: 1 },

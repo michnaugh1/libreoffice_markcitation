@@ -12,10 +12,15 @@ HERE="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"   # .../collabora
 [[ -f "$HERE/deploy.env" ]] && source "$HERE/deploy.env"
 HOST="${TOA_DEPLOY_HOST:-}"                     # ssh host running the Collabora container
 REMOTE_DIR="${TOA_REMOTE_DIR:-Dev/nextcloud/collabora/extensions/toa/}"   # relative to the ssh home
+REMOTE_DIR="${REMOTE_DIR%/}/"
 CONTAINER="${TOA_CONTAINER:-nextcloud-collabora}"
 URL="${TOA_COLLABORA_URL:-}"                    # https://<collabora-host>/browser/dist/extensions/toa/manifest.json
 if [[ -z "$HOST" || -z "$URL" ]]; then
   echo "deploy.sh: set TOA_DEPLOY_HOST and TOA_COLLABORA_URL in collabora/deploy.env (see deploy.env.example)" >&2
+  exit 2
+fi
+if [[ "$URL" != */manifest.json ]]; then
+  echo "deploy.sh: TOA_COLLABORA_URL must end with /manifest.json (got: $URL)" >&2
   exit 2
 fi
 BASE="${URL%manifest.json}"
@@ -41,13 +46,13 @@ trap 'rm -rf "$TMPV"' EXIT
 http_code() { curl -sS --max-time 15 -o /dev/null -w '%{http_code}' "$1" 2>/dev/null || true; }
 
 echo "== rsync"
-"${SSH[@]}" "$HOST" "mkdir -p ${REMOTE_DIR}v$VER"
+"${SSH[@]}" "$HOST" "mkdir -p $(printf '%q' "${REMOTE_DIR}v$VER")"
 rsync -a --delete -e "$RSH" --exclude=dev.html --exclude=/index.html --exclude=/manifest.json --exclude=/version.json --exclude=/ver.js \
   "$HERE/toa/" "$HOST:${REMOTE_DIR}v$VER/"
 # rsync -a copies the source dir's mtime; make the new dir the newest.
-"${SSH[@]}" "$HOST" "touch ${REMOTE_DIR}v$VER"
+"${SSH[@]}" "$HOST" "touch $(printf '%q' "${REMOTE_DIR}v$VER")"
 # Prune: never the version just deployed; keep it plus the 2 newest others (3 total) by mtime.
-"${SSH[@]}" "$HOST" "cd $REMOTE_DIR && ls -dt v*/ 2>/dev/null | grep -E '^v[0-9a-f]{4,}(-[0-9]+)?/\$' | grep -vx 'v$VER/' | tail -n +3 | xargs -r rm -rf --"
+"${SSH[@]}" "$HOST" "cd $(printf '%q' "$REMOTE_DIR") && ls -dt v*/ 2>/dev/null | grep -E '^v[0-9a-f]{4,}(-[0-9]+)?/\$' | grep -vx $(printf '%q' "v$VER/") | tail -n +3 | xargs -r rm -rf --"
 
 echo "== write root files (loader, manifest, icon, version.json, ver.js)"
 printf '{"v":"%s"}\n' "$VER" > "$TMPV/version.json"
@@ -55,12 +60,12 @@ printf 'window.TOA_VERSION="%s";\n' "$VER" > "$TMPV/ver.js"
 rsync -a -e "$RSH" "$HERE/toa/index.html" "$HERE/toa/manifest.json" "$HERE/toa/icon.png" "$TMPV/version.json" "$TMPV/ver.js" "$HOST:$REMOTE_DIR"
 
 echo "== restart $CONTAINER"
-"${SSH[@]}" "$HOST" "docker restart $CONTAINER" >/dev/null
+"${SSH[@]}" "$HOST" "docker restart $(printf '%q' "$CONTAINER")" >/dev/null
 echo "== waiting for healthy (max 90 s)"
 ok=0
 for _ in $(seq 1 45); do
-  st="$("${SSH[@]}" "$HOST" "docker ps --filter name=^${CONTAINER}\$ --format '{{.Status}}'" || true)"
-  if [[ "$st" == *"(healthy)"* ]]; then ok=1; break; fi
+  st="$("${SSH[@]}" "$HOST" "docker inspect --format '{{if .State.Health}}{{.State.Health.Status}}{{else}}{{.State.Status}}{{end}}' $(printf '%q' "$CONTAINER")" 2>/dev/null || true)"
+  if [[ "$st" == "healthy" || "$st" == "running" ]]; then ok=1; break; fi
   sleep 2
 done
 if [[ $ok -ne 1 ]]; then echo "FAIL: $CONTAINER not healthy within 90 s (last status: ${st:-none})" >&2; exit 1; fi

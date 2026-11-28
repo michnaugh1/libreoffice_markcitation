@@ -11,6 +11,7 @@ export const C = {
   PROP_REMOVEABLE: 128,
   PREFIX: 'TOA_',
   TABLE: 'TOA_TABLE',
+  SECTION: 'TOA_SECTION',
 };
 
 const call = (fn, ...args) => globalThis.cool.callRemote(fn, C, ...args);
@@ -25,7 +26,7 @@ function remoteReadState(C, withPages, scan) {
   const vc = ctrl.getViewCursor();
   const res = {
     toaDataRaw: null, bookmarks: [], cursorMarkName: null,
-    highlightOn: null, hasTableBookmark: false, selectionText: '', unmarked: null,
+    highlightOn: null, hasTableBookmark: false, hasTableSection: false, selectionText: '', unmarked: null,
   };
 
   try {
@@ -47,19 +48,35 @@ function remoteReadState(C, withPages, scan) {
   } catch (e) { res.highlightOn = null; }
 
   const bms = model.getBookmarks();
-  res.hasTableBookmark = bms.hasByName(C.TABLE);
+  // Existing table: 'range' = TOA_TABLE spans the table (survives .docx); 'section' = TOA_SECTION
+  // from 1.2.0/1.3.0 (.odt only); 'point' = pre-1.2.0 point marker (extent unknown).
+  let tableKind = null;
+  try {
+    if (bms.hasByName(C.TABLE) && String(bms.getByName(C.TABLE).getAnchor().getString()).trim() !== '') tableKind = 'range';
+  } catch (e) { /* ignore */ }
+  if (!tableKind) {
+    try {
+      const secs = model.getTextSections();
+      if (secs.hasByName(C.SECTION) && String(secs.getByName(C.SECTION).getAnchor().getString()).trim() !== '') tableKind = 'section';
+    } catch (e) { /* unsupported */ }
+  }
+  if (!tableKind && bms.hasByName(C.TABLE)) tableKind = 'point';
+  res.tableKind = tableKind;
+  res.hasTableSection = tableKind === 'range' || tableKind === 'section'; // can update in place
+  res.hasTableBookmark = tableKind !== null;
   const names = Array.from(bms.getElementNames())
-    .filter((n) => n.indexOf(C.PREFIX) === 0 && n !== C.TABLE);
+    .filter((n) => n.indexOf(C.PREFIX) === 0 && !/^TOA_TABLE\b/.test(n));
 
   // Containment (sign convention verified on device, same as desktop document.py).
+  const vcText = vc.getText();
   for (const name of names) {
     try {
       const anchor = bms.getByName(name).getAnchor();
-      if (text.compareRegionStarts(anchor, vc) >= 0 && text.compareRegionEnds(anchor, vc) <= 0) {
+      if (vcText.compareRegionStarts(anchor, vc) >= 0 && vcText.compareRegionEnds(anchor, vc) <= 0) {
         res.cursorMarkName = name;
         break;
       }
-    } catch (e) { /* skip */ }
+    } catch (e) { /* skip (e.g. different XText container) */ }
   }
 
   // Optional scan: maximal runs of citation-styled text in BODY paragraphs (top-level enumeration;
@@ -118,7 +135,11 @@ function remoteReadState(C, withPages, scan) {
               run.length += str.length;
             } else if (str.length > 0) flush();
             offset += str.length;
+          } else if (ptype === 'SoftPageBreak') {
+            // zero-width soft break inside a paragraph: keep the styled run intact
           } else if (ptype === 'Bookmark' || ptype === 'ReferenceMark' || ptype === 'DocumentIndexMark') {
+            flush(); // zero-width boundary
+          } else if (ptype === 'Redline' || ptype === 'Annotation') {
             flush(); // zero-width boundary
           } else {
             flush();
@@ -225,7 +246,7 @@ function remoteMarkSelection(C, name) {
       step('insert bookmark', () => {
         const bm = model.createInstance('com.sun.star.text.Bookmark');
         bm.setName(name);
-        text.insertTextContent(range, bm, true);
+        range.getText().insertTextContent(range, bm, true);
       });
     } catch (e) {
       if (styleApplied) { try { clearCharStyle(range); } catch (x) { /* best effort rollback */ } }
@@ -272,7 +293,8 @@ function remoteMarkRange(C, paraIndex, start, length, expectedText, name) {
             if (offset + len === start + length) last = portion;
             offset += len;
           }
-        } else if (ptype !== 'Bookmark' && ptype !== 'ReferenceMark' && ptype !== 'DocumentIndexMark') {
+        } else if (ptype !== 'Bookmark' && ptype !== 'ReferenceMark' && ptype !== 'DocumentIndexMark' &&
+                   ptype !== 'SoftPageBreak' && ptype !== 'Redline' && ptype !== 'Annotation') {
           offset += 1;
         }
         if (last) break;
@@ -340,7 +362,8 @@ function remoteClearRangeStyle(C, paraIndex, start, length, expectedText) {
           if (offset + len === start + length) last = portion;
           offset += len;
         }
-      } else if (ptype !== 'Bookmark' && ptype !== 'ReferenceMark' && ptype !== 'DocumentIndexMark') {
+      } else if (ptype !== 'Bookmark' && ptype !== 'ReferenceMark' && ptype !== 'DocumentIndexMark' &&
+                 ptype !== 'SoftPageBreak' && ptype !== 'Redline' && ptype !== 'Annotation') {
         offset += 1;
       }
       if (last) break;
@@ -374,16 +397,23 @@ function remoteWriteData(C, json) {
   const desktop = uno.idl.com.sun.star.frame.Desktop.create(uno.componentContext);
   const model = desktop.getCurrentFrame().getController().getModel();
   const props = model.getDocumentProperties().getUserDefinedProperties();
-  const um = model.getUndoManager();
-  let inCtx = false;
-  try { um.enterUndoContext('TOA Data'); inCtx = true; } catch (e) { /* unsupported */ }
+  let exists = false;
+  try { props.getPropertyValue(C.PROP_KEY); exists = true; } catch (e) { exists = false; }
+  if (exists) step('write data', () => props.setPropertyValue(C.PROP_KEY, json));
+  else step('add data property', () => props.addProperty(C.PROP_KEY, C.PROP_REMOVEABLE, json));
+}
+
+function remoteRemoveDataProperty(C) {
+  const desktop = uno.idl.com.sun.star.frame.Desktop.create(uno.componentContext);
+  const model = desktop.getCurrentFrame().getController().getModel();
+  const props = model.getDocumentProperties().getUserDefinedProperties();
   try {
-    let exists = false;
-    try { props.getPropertyValue(C.PROP_KEY); exists = true; } catch (e) { exists = false; }
-    if (exists) step('write data', () => props.setPropertyValue(C.PROP_KEY, json));
-    else step('add data property', () => props.addProperty(C.PROP_KEY, C.PROP_REMOVEABLE, json));
-  } finally {
-    if (inCtx) um.leaveUndoContext();
+    if (props.getPropertySetInfo().hasPropertyByName(C.PROP_KEY)) {
+      props.removeProperty(C.PROP_KEY);
+    }
+  } catch (e) {
+    // Fallback if property is not removable: write empty string or ignore
+    try { props.setPropertyValue(C.PROP_KEY, ''); } catch (x) { /* ignore */ }
   }
 }
 
@@ -413,9 +443,11 @@ function remoteRemoveMarkBookmark(C, name) {
   try { um.enterUndoContext('Remove Citation Mark'); inCtx = true; } catch (e) { /* unsupported */ }
   try {
     const bm = step('find bookmark', () => bms.getByName(name));
-    const cur = step('anchor cursor', () => text.createTextCursorByRange(bm.getAnchor()));
+    const anchor = step('bookmark anchor', () => bm.getAnchor());
+    const anchorText = step('anchor text', () => anchor.getText());
+    const cur = step('anchor cursor', () => anchorText.createTextCursorByRange(anchor));
     try { clearCharStyle(cur); } catch (e) { throw new Error('clear style: ' + e.message); }
-    step('remove bookmark', () => text.removeTextContent(bm));
+    step('remove bookmark', () => anchorText.removeTextContent(bm));
     return true;
   } finally {
     if (inCtx) um.leaveUndoContext();
@@ -446,12 +478,13 @@ function remoteRenameBookmark(C, oldName, newName) {
     } catch (e) {
       // Fallback: remove and re-insert over the same anchor.
       const anchor = step('rename anchor', () => bm.getAnchor());
-      const cur = step('rename cursor', () => text.createTextCursorByRange(anchor));
-      step('rename remove old', () => text.removeTextContent(bm));
+      const anchorText = step('rename text', () => anchor.getText());
+      const cur = step('rename cursor', () => anchorText.createTextCursorByRange(anchor));
+      step('rename remove old', () => anchorText.removeTextContent(bm));
       step('rename insert new', () => {
         const nb = model.createInstance('com.sun.star.text.Bookmark');
         nb.setName(newName);
-        text.insertTextContent(cur, nb, true);
+        anchorText.insertTextContent(cur, nb, true);
       });
       return { ok: bms.hasByName(newName), method: 'reinsert' };
     }
@@ -482,14 +515,15 @@ function remoteReadCursorMark(C) {
   const model = ctrl.getModel();
   const text = model.getText();
   const vc = ctrl.getViewCursor();
+  const vcText = vc.getText();
   const bms = model.getBookmarks();
   const names = Array.from(bms.getElementNames())
-    .filter((n) => n.indexOf(C.PREFIX) === 0 && n !== C.TABLE);
+    .filter((n) => n.indexOf(C.PREFIX) === 0 && !/^TOA_TABLE\b/.test(n));
   for (const name of names) {
     try {
       const anchor = bms.getByName(name).getAnchor();
-      if (text.compareRegionStarts(anchor, vc) >= 0 && text.compareRegionEnds(anchor, vc) <= 0) return name;
-    } catch (e) { /* skip */ }
+      if (vcText.compareRegionStarts(anchor, vc) >= 0 && vcText.compareRegionEnds(anchor, vc) <= 0) return name;
+    } catch (e) { /* skip (e.g. different XText container) */ }
   }
   return null;
 }
@@ -556,6 +590,10 @@ function remoteInsertTable(C, paragraphs) {
   const sty = uno.idl.com.sun.star.style;
   const BOLD = 150.0;
   const NORMAL = 100.0;
+  // FontSlant is com.sun.star.awt (not style). Resolve defensively: if the bridge lacks it,
+  // skip the posture reset rather than abort the build.
+  let SLANT_NONE;
+  try { SLANT_NONE = uno.idl.com.sun.star.awt.FontSlant.NONE; } catch (e) { SLANT_NONE = undefined; }
 
   // Text-area width (1/100 mm): page style of the cursor, else defaults, else ~6 in.
   let width = 15240;
@@ -589,11 +627,45 @@ function remoteInsertTable(C, paragraphs) {
   try { um.enterUndoContext(UNDO_TITLE); inCtx = true; } catch (e) { /* unsupported */ }
   let failure = null;
   try {
-    const insertRange = vc.getStart();
-    const cursor = text.createTextCursorByRange(insertRange);
+    // Where to insert: (1) replace the text TOA_TABLE spans (1.3.1+; a bookmark survives .docx,
+    // a named section does not); (2) replace a 1.2.0/1.3.0 TOA_SECTION table and drop the section
+    // (it becomes a stray section break in .docx); else (3) at the view cursor. A pre-1.2.0 point
+    // TOA_TABLE is replaced by the new marker (the panel warned about a second table).
+    const bms = model.getBookmarks();
+    let cursor = null;
+    if (bms.hasByName(C.TABLE)) {
+      const bm = bms.getByName(C.TABLE);
+      const a = bm.getAnchor();
+      if (String(a.getString()).trim() !== '') {
+        const cur = step('table range', () => text.createTextCursorByRange(a));
+        step('remove table marker', () => text.removeTextContent(bm));
+        step('clear old table', () => cur.setString(''));
+        cursor = text.createTextCursorByRange(cur.getStart());
+      }
+    }
+    const secs = model.getTextSections();
+    if (secs.hasByName(C.SECTION)) {
+      const sec = secs.getByName(C.SECTION);
+      const secRange = sec.getAnchor();
+      if (!cursor && String(secRange.getString()).trim() !== '') {
+        step('clear old section table', () => secRange.setString(''));
+        cursor = text.createTextCursorByRange(secRange.getStart());
+      }
+      step('remove old section', () => text.removeTextContent(sec)); // keeps its (now empty) text
+    }
+    if (bms.hasByName(C.TABLE)) text.removeTextContent(bms.getByName(C.TABLE)); // old point marker
+    if (!cursor) {
+      try { cursor = text.createTextCursorByRange(vc.getStart()); } catch (e) {
+        throw new Error('place the cursor in the main text (not in a table, footnote or frame) and try again');
+      }
+    }
+
+    let inserted = 0; // characters inserted, incl. one per paragraph break
     for (const p of paragraphs) {
       const kind = p.kind;
       try { clearCharStyle(cursor); } catch (e) { /* best effort, like desktop _set */ }
+      best(cursor, 'ParaStyleName', 'Standard');
+      if (SLANT_NONE !== undefined) best(cursor, 'CharPosture', SLANT_NONE);
       best(cursor, 'CharHighlight', C.HL_OFF);
       best(cursor, 'CharWeight', (kind === 'title' || kind === 'heading') ? BOLD : NORMAL);
       best(cursor, 'CharUnderline', kind === 'heading' ? 1 : 0);
@@ -617,16 +689,25 @@ function remoteInsertTable(C, paragraphs) {
       }
       best(cursor, 'ParaLeftMargin', 0);
       best(cursor, 'ParaFirstLineIndent', 0);
-      text.insertString(cursor, kind === 'blank' ? '' : String(p.text), false);
+      const s = kind === 'blank' ? '' : String(p.text);
+      text.insertString(cursor, s, false);
       text.insertControlCharacter(cursor, 0, false); // PARAGRAPH_BREAK
+      inserted += s.length + 1;
     }
-    try {
-      const bms = model.getBookmarks();
-      if (bms.hasByName(C.TABLE)) text.removeTextContent(bms.getByName(C.TABLE));
+    // TOA_TABLE spans exactly the inserted text, so a rebuild can replace it in place.
+    // Not best-effort: without it the next build would silently add a second table.
+    step('mark table', () => {
+      const r = text.createTextCursorByRange(cursor.getStart());
+      let left = inserted;
+      while (left > 0) { // goLeft takes a 16-bit count
+        const k = Math.min(left, 10000);
+        if (!r.goLeft(k, true)) throw new Error('could not select the inserted table');
+        left -= k;
+      }
       const bm = model.createInstance('com.sun.star.text.Bookmark');
       bm.setName(C.TABLE);
-      text.insertTextContent(text.createTextCursorByRange(insertRange), bm, false);
-    } catch (e) { /* best-effort, like desktop */ }
+      text.insertTextContent(r, bm, true);
+    });
   } catch (e) {
     failure = msg(e);
   } finally {
@@ -650,6 +731,7 @@ function remoteInsertTable(C, paragraphs) {
 export const readState = ({ withPages = false, scan = false } = {}) => call(remoteReadState, !!withPages, !!scan);
 export const markSelection = (name) => call(remoteMarkSelection, name);
 export const writeData = (json) => call(remoteWriteData, json);
+export const removeDataProperty = () => call(remoteRemoveDataProperty);
 export const removeMarkBookmark = (name) => call(remoteRemoveMarkBookmark, name);
 export const renameBookmark = (oldName, newName) => call(remoteRenameBookmark, oldName, newName);
 export const setHighlight = (on) => call(remoteSetHighlight, !!on);

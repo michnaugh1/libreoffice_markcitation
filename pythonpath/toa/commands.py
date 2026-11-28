@@ -12,6 +12,19 @@ Phase 5 will implement: ManageCategories
 from toa.ui import show_message
 
 
+def _load_or_abort(frame, doc, title):
+    """Load TOA_DATA with validation; show an error and return None if unreadable."""
+    from toa import data as D
+    toa_data, err = D.load_checked(doc)
+    if err:
+        show_message(
+            frame, title,
+            f"TOA data in this document can't be read — nothing will be changed.\n\n{err}",
+        )
+        return None
+    return toa_data
+
+
 # ── Phase 2 ───────────────────────────────────────────────────────────────────
 
 def cmd_markcitation(ctx, frame):
@@ -52,8 +65,16 @@ def cmd_markcitation(ctx, frame):
                      "Select the full citation text before choosing Mark Citation.")
         return
 
+    if DOC.find_toa_bookmark_at_cursor(doc, frame, D.BOOKMARK_PREFIX) is not None:
+        show_message(frame, "Mark Citation",
+                     "Your cursor is already inside a marked citation.\n\n"
+                     "Use TOA → Edit Citation or Remove Citation instead.")
+        return
+
     # ── Show dialog ──────────────────────────────────────────────────────
-    toa_data = D.load(doc)
+    toa_data = _load_or_abort(frame, doc, "Mark Citation")
+    if toa_data is None:
+        return
     categories = D.all_categories(toa_data)
 
     result = DLG.show_mark_dialog(
@@ -62,6 +83,10 @@ def cmd_markcitation(ctx, frame):
     )
     if result is None:
         return  # user cancelled
+    if result.get("def_id") is None and (not result["long_form"] or not result["short_form"]):
+        show_message(frame, "Mark Citation",
+                     "Long Form and Short Form cannot be blank.")
+        return
 
     # ── Insert bookmark + apply style ────────────────────────────────────
     mark_id = D.new_id()
@@ -101,7 +126,7 @@ def cmd_togglehighlights(ctx, frame):
     changing the style's background property updates every mark at once.
     Turn highlights OFF before exporting to PDF.
     """
-    from toa import document as DOC
+    from toa import data as D, document as DOC
 
     doc = frame.getController().getModel()
     state = DOC.toggle_highlights(doc)
@@ -109,16 +134,21 @@ def cmd_togglehighlights(ctx, frame):
     if state is None:
         show_message(frame, "Toggle Citation Highlights",
                      "No citation marks found in this document yet.")
-    elif state:
-        show_message(frame, "Citation Highlights: ON",
-                     "Citation highlights are now visible.\n\n"
-                     "Use 'Toggle Citation Highlights' again to hide them "
-                     "before exporting to PDF.")
     else:
-        show_message(frame, "Citation Highlights: OFF",
-                     "Citation highlights are now hidden.\n\n"
-                     "The marks are still present — they will reappear "
-                     "when you toggle highlights back on.")
+        toa_data, err = D.load_checked(doc)
+        if not err:
+            toa_data["highlights_on"] = state
+            D.save(doc, toa_data)
+        if state:
+            show_message(frame, "Citation Highlights: ON",
+                         "Citation highlights are now visible.\n\n"
+                         "Use 'Toggle Citation Highlights' again to hide them "
+                         "before exporting to PDF.")
+        else:
+            show_message(frame, "Citation Highlights: OFF",
+                         "Citation highlights are now hidden.\n\n"
+                         "The marks are still present — they will reappear "
+                         "when you toggle highlights back on.")
 
 
 # ── Phase 3 ───────────────────────────────────────────────────────────────────
@@ -145,7 +175,9 @@ def cmd_editcitation(ctx, frame):
         return
 
     mark_id = D.citation_id_from_bookmark(bm_name)
-    toa_data = D.load(doc)
+    toa_data = _load_or_abort(frame, doc, "Edit Citation")
+    if toa_data is None:
+        return
 
     def_id, existing = D.def_for_mark(toa_data, mark_id)
     if existing is None:
@@ -163,6 +195,10 @@ def cmd_editcitation(ctx, frame):
     result = DLG.show_mark_dialog(ctx, frame, current_text, categories, initial=existing)
     if result is None:
         return  # user cancelled
+    if not result["long_form"] or not result["short_form"]:
+        show_message(frame, "Edit Citation",
+                     "Long Form and Short Form cannot be blank.")
+        return
 
     # Update the definition in place — all marks sharing this def_id update too.
     toa_data["citation_defs"][def_id] = {
@@ -194,7 +230,9 @@ def cmd_removecitation(ctx, frame):
         return
 
     mark_id = D.citation_id_from_bookmark(bm_name)
-    toa_data = D.load(doc)
+    toa_data = _load_or_abort(frame, doc, "Remove Citation")
+    if toa_data is None:
+        return
 
     def_id, existing = D.def_for_mark(toa_data, mark_id)
     long_form = existing.get("long_form", "(no data)") if existing else "(no data)"
@@ -243,7 +281,9 @@ def cmd_buildtable(ctx, frame):
     from toa.ui import ask_yes_no
 
     doc = frame.getController().getModel()
-    toa_data = D.load(doc)
+    toa_data = _load_or_abort(frame, doc, "Build Table of Authorities")
+    if toa_data is None:
+        return
 
     if not toa_data["citation_marks"]:
         show_message(frame, "Build Table of Authorities",
@@ -252,9 +292,9 @@ def cmd_buildtable(ctx, frame):
         return
 
     # ── Rebuild warning ───────────────────────────────────────────────────────
-    sections = doc.getTextSections()
-    bookmarks = doc.getBookmarks()
-    if sections.hasByName(T.TOA_SECTION_NAME):
+    # "range"/"section": update in place; "point": pre-1.2.0 marker, extent unknown.
+    kind = T.existing_table_kind(doc)
+    if kind in ("range", "section"):
         if not ask_yes_no(
             frame,
             "Update Table of Authorities",
@@ -262,7 +302,7 @@ def cmd_buildtable(ctx, frame):
             "Do you want to update it in-place?"
         ):
             return
-    elif bookmarks.hasByName(T.TOA_TABLE_BOOKMARK):
+    elif kind == "point":
         if not ask_yes_no(
             frame,
             "Table Already Exists",
@@ -281,13 +321,14 @@ def cmd_buildtable(ctx, frame):
     if options is None:
         return  # cancelled
 
-    # Save updated threshold so it persists for next time
-    toa_data["passim_threshold"] = options["passim_threshold"]
-    D.save(doc, toa_data)
-
     success, error = T.generate(doc, frame, toa_data, passim_threshold=options["passim_threshold"])
     if not success:
         show_message(frame, "Build Table of Authorities", error)
+        return
+
+    # Save updated threshold after a successful build
+    toa_data["passim_threshold"] = options["passim_threshold"]
+    D.save(doc, toa_data)
 
 
 # ── Phase 5 ───────────────────────────────────────────────────────────────────
@@ -304,7 +345,9 @@ def cmd_managecategories(ctx, frame):
     from toa import data as D, dialogs as DLG
 
     doc = frame.getController().getModel()
-    toa_data = D.load(doc)
+    toa_data = _load_or_abort(frame, doc, "Manage Categories")
+    if toa_data is None:
+        return
 
     result = DLG.show_manage_categories_dialog(
         ctx, frame,
